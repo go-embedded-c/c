@@ -1344,6 +1344,10 @@ var libcAsDeclared = map[string]bool{
 	// The stream is void * in cc/v4's declaration, FILE * in wasi-libc's:
 	// both an i32. Not fputs: clang 23.1.4 does not know __builtin_fputs.
 	"fprintf": true, "sprintf": true, "snprintf": true,
+	// clang calls fmax and fmin (C11 F.10.9.2) rather than expanding them:
+	// wasm's f64.max propagates a NaN, fmax returns the other operand. The
+	// long double forms are compiled in builtin_float.go.
+	"fmax": true, "fmaxf": true, "fmin": true, "fminf": true,
 }
 
 // libcUndeclared are the library functions that a program may call as

@@ -270,6 +270,8 @@
 20040704-1.c
 20040706-1.c
 20040707-1.c
+20040709-1.c
+20040709-2.c
 20040805-1.c
 20040811-1.c
 20040820-1.c
@@ -880,6 +882,9 @@ ieee/980619-1.c
 ieee/acc1.c
 ieee/acc2.c
 ieee/builtin-nan-1.c
+ieee/cdivchkd.c
+ieee/cdivchkf.c
+ieee/cdivchkld.c
 ieee/compare-fp-1.c
 ieee/compare-fp-2.c
 ieee/compare-fp-3.c

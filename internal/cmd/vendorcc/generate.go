@@ -360,7 +360,7 @@ var patches = []filePatch{
 	},
 	{
 		File: "cc.go",
-		Why:  "the complex builtins were not declared, so __builtin_conj(z) was an implicit int function and its argument went unconverted",
+		Why:  "the complex builtins were not declared, so __builtin_conj(z) was an implicit int function and its argument went unconverted; fmax and fmin were not declared either, so their result was an int and the arguments went unconverted",
 		Old:  "long double __builtin_fabsl(long double x);\n",
 		New: "long double __builtin_fabsl(long double x);\n" +
 			"double _Complex __builtin_conj(double _Complex z);\n" +
@@ -371,7 +371,13 @@ var patches = []filePatch{
 			"long double __builtin_creall(long double _Complex z);\n" +
 			"double __builtin_cimag(double _Complex z);\n" +
 			"float __builtin_cimagf(float _Complex z);\n" +
-			"long double __builtin_cimagl(long double _Complex z);\n",
+			"long double __builtin_cimagl(long double _Complex z);\n" +
+			"double __builtin_fmax(double x, double y);\n" +
+			"double __builtin_fmin(double x, double y);\n" +
+			"float __builtin_fmaxf(float x, float y);\n" +
+			"float __builtin_fminf(float x, float y);\n" +
+			"long double __builtin_fmaxl(long double x, long double y);\n" +
+			"long double __builtin_fminl(long double x, long double y);\n",
 	},
 	{
 		File: "check.go",

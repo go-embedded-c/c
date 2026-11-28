@@ -45,7 +45,7 @@ func ldBuiltinCall(x *cc.PostfixExpression) (string, []cc.ExpressionNode, bool) 
 		return "", nil, false
 	}
 	switch b {
-	case "fabsl", "copysignl", "infl", "huge_vall", "nanl":
+	case "fabsl", "copysignl", "infl", "huge_vall", "nanl", "fmaxl", "fminl":
 	default:
 		return "", nil, false
 	}
@@ -125,6 +125,12 @@ func (g *fgen) ldBuiltin(x *cc.PostfixExpression) (ok bool, err error) {
 		g.memargOff(opI64Store, 3, 8)
 		g.slotAddress(tmp)
 		return true, nil
+	}
+	if b == "fmaxl" || b == "fminl" {
+		// clang calls the library's fmaxl(sret, a, b) (compiler-rt's
+		// binary128 quad, as for the arithmetic operators). cc/v4 declares
+		// them with two parameters, so a call has two arguments.
+		return true, g.ldArith(b, args[0], args[1])
 	}
 	// copysignl: the magnitude of a, the sign of b.
 	if len(args) != 2 {

@@ -37,8 +37,8 @@ func TestInt128Refusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const refused = "builtin __builtin_classify_type"
-	const u = "__builtin_classify_type(1)"
+	const refused = "builtin __builtin_imaxabs"
+	const u = "__builtin_imaxabs(1)"
 	const pre = "typedef __int128 S; S g(int); "
 	for _, body := range []string{
 		"S f(S d) { return d + (S)" + u + "; }",
@@ -193,6 +193,7 @@ func TestUnsupported(t *testing.T) {
 		{"int main(void) { __int128 d = 1; int *p = 0; p += d; return p != 0; }", "compound assignment of a pointer by an __int128"},
 		{"struct S { __int128 x; }; int f(struct S s) { return (int)s.x; } int main(void) { return 0; }", "parameter of type struct S {x __int128}"},
 		{"union U { __int128 x; long y; }; int main(void) { union U u = (union U)(__int128)5; return (int)u.y; }", "cast of __int128 to a union"},
+		{"int main(void) { return __builtin_classify_type(); }", "__builtin_classify_type with 0 arguments"},
 		{"int main(void) { return (int)__builtin_nanl(\"0x1g\"); }", "__builtin_nanl of a string clang does not read as a number"},
 		{"typedef float v4 __attribute__((vector_size(16))); v4 f(v4 a) { return a + 1.0L; } int main(void) { return 0; }", "vector operand of type long double"},
 		{"void f(int n) { struct S { int i[n]; int k; } s; } int main(void) { f(1); return 0; }", "local of type struct S {i array of int; k int}"},
@@ -219,7 +220,6 @@ func TestUnsupported(t *testing.T) {
 		{"int f(int n) { goto l; { int a[n]; l: a[0] = 1; return a[0]; } } int main(void) { return f(2); }", "jump into the scope of a variable-length array"},
 		{"int f(int n) { int a[n]; a[0] = 1; goto l; { int b[n]; l: b[0] = 2; return a[0] + b[0]; } } int main(void) { return f(2); }", "jump into the scope of a variable-length array"},
 		{"int f(int n) { int a[n]; void *p = &&l; goto *p; l: return 0; } int main(void) { return f(2); }", "computed goto in the scope of a variable-length array"},
-		{"int main(void) { return __builtin_classify_type(1); }", "builtin __builtin_classify_type"},
 		{"int main(void) { asm (\"nop\"); return 0; }", "asm with a template"},
 		{"int main(void) { int x; asm (\"\" : \"=r\" (x)); return x; }", "asm output that no input gives a value"},
 		{"int main(void) { return __builtin_imaxabs(-1); }", "builtin __builtin_imaxabs"},
@@ -244,9 +244,9 @@ func TestUnsupported(t *testing.T) {
 		// A refusal inside a cast to a union or a statement expression is
 		// the construct's: a scalar member, an aggregate member, a scalar
 		// value, an aggregate value.
-		{"union U { int i; }; int main(void) { union U u = (union U)__builtin_classify_type(1); return u.i; }", "builtin __builtin_classify_type"},
+		{"union U { int i; }; int main(void) { union U u = (union U)__builtin_imaxabs(1); return u.i; }", "builtin __builtin_imaxabs"},
 		{"union U { int i; char *p; }; union V { union U u; }; int main(void) { union V v = (union V)(union U)1.5; return v.u.i; }", "cast of double to a union without a member of its type"},
-		{"int main(void) { return ({ __builtin_classify_type(1); }); }", "builtin __builtin_classify_type"},
+		{"int main(void) { return ({ __builtin_imaxabs(1); }); }", "builtin __builtin_imaxabs"},
 		{"union U { int i; char *p; }; int main(void) { union U d; d = ({ (union U)1.5; }); return d.i; }", "cast of double to a union without a member of its type"},
 	} {
 		_, err := compile(t, f, tc.src)
@@ -555,6 +555,7 @@ func TestAgainstClang(t *testing.T) {
 		// every width, the quiet comparisons, the bit counts
 		builtinsProgram,
 		builtinsProgram2,
+		builtinsProgram3,
 		staticInitProgram,
 		asmProgram,
 		modeProgram,
@@ -650,6 +651,37 @@ int main(void) {
 	__builtin_fprintf(stdout, "[%s]\n", c);
 	__builtin_snprintf(c, 4, "%s", "truncated");
 	puts(c);
+	return 0;
+}
+`
+
+// builtinsProgram3: __builtin_classify_type of every kind of operand (a
+// constant, its argument not evaluated), and fmax and fmin of NaN, signed
+// zeros and infinities, which clang calls in the library (C11 F.10.9.2).
+const builtinsProgram3 = `#include <stdio.h>
+enum E { EA }; struct S { int a; }; union U { int a; }; typedef _Complex double CD;
+void fv(void); int arr[3]; struct S s; union U u; int i; char c; _Bool b; enum E en; short sh;
+unsigned long long ull; float f; double d; long double ld; CD cd; _Complex float cf; int *p; void *vp;
+typedef int v4 __attribute__((vector_size(16))); v4 vec;
+int main(void) {
+	int ev = 0;
+	printf("%d %d %d %d %d %d %d\n", __builtin_classify_type((void)0), __builtin_classify_type(i), __builtin_classify_type(c), __builtin_classify_type(b), __builtin_classify_type(en), __builtin_classify_type(sh), __builtin_classify_type(ull));
+	printf("%d %d %d %d %d %d %d\n", __builtin_classify_type(f), __builtin_classify_type(d), __builtin_classify_type(ld), __builtin_classify_type(cd), __builtin_classify_type(cf), __builtin_classify_type(p), __builtin_classify_type(vp));
+	printf("%d %d %d %d %d %d %d\n", __builtin_classify_type(fv), __builtin_classify_type(arr), __builtin_classify_type("abc"), __builtin_classify_type(s), __builtin_classify_type(u), __builtin_classify_type(vec), __builtin_classify_type(1));
+	printf("%d %d %d %d %d %d %d\n", __builtin_classify_type('a'), __builtin_classify_type(1.0f), __builtin_classify_type(i + c), __builtin_classify_type((char)i), __builtin_classify_type(&i), __builtin_classify_type(p - p), __builtin_classify_type((void *)0));
+	printf("%d %d %d\n", __builtin_classify_type(ev++), __builtin_classify_type(1.0L), ev);
+	{
+		double n = __builtin_nan(""), z = 0, inf = __builtin_inf(), v[] = {n, -0.0, 0.0, -inf, inf, -1.5, 2.5};
+		float fv_[] = {__builtin_nanf(""), -0.0f, 0.0f, -__builtin_inff(), __builtin_inff(), -1.5f, 2.5f};
+		long double lv[] = {__builtin_nanl(""), -0.0L, 0.0L, -__builtin_infl(), __builtin_infl(), -1.5L, 2.5L};
+		int j, k;
+		for (j = 0; j < 7; j++) for (k = 0; k < 7; k++) {
+			printf("%a %a %a %a %a %a\n", __builtin_fmax(v[j], v[k]), __builtin_fmin(v[j], v[k]),
+				(double)__builtin_fmaxf(fv_[j], fv_[k]), (double)__builtin_fminf(fv_[j], fv_[k]),
+				(double)__builtin_fmaxl(lv[j], lv[k]), (double)__builtin_fminl(lv[j], lv[k]));
+		}
+		printf("%La %La %a\n", __builtin_fmaxl(lv[1], 3), __builtin_fminl(lv[3], lv[0]), __builtin_fmax(z, 1));
+	}
 	return 0;
 }
 `
