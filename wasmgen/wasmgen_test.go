@@ -137,6 +137,36 @@ func TestInt128Inline(t *testing.T) {
 	}
 }
 
+// TestShadowedLabelRefused: a `__label__ a;` of a block or a statement
+// expression that shadows, or repeats, a label `a` of the function (GCC
+// manual, Local Labels) is refused by the front end, which keeps one label
+// namespace per function and so cannot tell the two apart. wasmgen keys its
+// labels by name as well, so it must never be handed such a program: were the
+// front end to accept one, `goto a` would reach the wrong label, silently.
+// When it does, this test fails and the programs move to TestAgainstClang
+// with a label key scoped to the declaring block.
+func TestShadowedLabelRefused(t *testing.T) {
+	f, err := cparse.New("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []string{
+		// a statement expression over a label of the function
+		"int f(int x) { int r = ({ __label__ a; if (x) goto a; 1; a: 2; }); if (r == 2) goto a; return 0; a: return 1; }",
+		// a block over a label of the function
+		"int f(int x) { if (x) goto a; { __label__ a; if (x > 1) goto a; x++; a: x += 2; } a: return x; }",
+		// two sibling blocks declaring the same label
+		"int f(int x) { { __label__ a; goto a; a: ; } { __label__ a; goto a; a: x++; } return x; }",
+		// a block inside a block
+		"int f(int x) { __label__ a; { __label__ a; goto a; a: ; } goto a; a: return x; }",
+	} {
+		_, err := f.Translate("t.c", []byte(src))
+		if err == nil || !strings.Contains(err.Error(), "*cc.LabeledStatement") {
+			t.Errorf("%q: %v, want the front end to refuse the repeated label", src, err)
+		}
+	}
+}
+
 // TestUnsupported: everything past W2 is refused by name, not miscompiled.
 func TestUnsupported(t *testing.T) {
 	f, err := cparse.New("", "")
