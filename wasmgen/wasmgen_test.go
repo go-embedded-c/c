@@ -137,7 +137,6 @@ func TestInt128Inline(t *testing.T) {
 	}
 }
 
-// TestUnsupported: everything past W2 is refused by name, not miscompiled.
 // TestShadowedLabelRefused: a `__label__ a;` of a block or a statement
 // expression that shadows, or repeats, a label `a` of the function (GCC
 // manual, Local Labels) is refused by the front end, which keeps one label
@@ -168,6 +167,7 @@ func TestShadowedLabelRefused(t *testing.T) {
 	}
 }
 
+// TestUnsupported: everything past W2 is refused by name, not miscompiled.
 func TestUnsupported(t *testing.T) {
 	f, err := cparse.New("", "")
 	if err != nil {
