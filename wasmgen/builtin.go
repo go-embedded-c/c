@@ -63,11 +63,7 @@ func (g *fgen) builtin(x *cc.PostfixExpression, name string, args []cc.Expressio
 		if err := arity(1); err != nil {
 			return true, err
 		}
-		k, ok := classifyType(args[0].Type())
-		if !ok {
-			return true, unsupported(x, name+" of "+typeName(args[0].Type()))
-		}
-		g.constant(k, intScalar)
+		g.constant(classifyType(args[0].Type()), intScalar)
 		return true, g.builtinResult(x, intScalar)
 	case "expect":
 		// The value of its first argument (GCC manual).
@@ -142,34 +138,32 @@ func (g *fgen) builtin(x *cc.PostfixExpression, name string, args []cc.Expressio
 // expression of type t. It is GCC's enum type_class (gcc/typeclass.h) with
 // clang's collapsing: every integer, char and enumeral is integer_type_class
 // (1), and an array, a function or a string decays to a pointer (5).
-func classifyType(t cc.Type) (int64, bool) {
-	switch {
-	case t == nil:
-		return 0, false
-	case t.VectorSize() > 0:
-		return 19, true
+//
+// What is left after these is a real floating type: clang refuses the others
+// (_Float16, __bf16 and the decimal types) on wasm32.
+func classifyType(t cc.Type) int64 {
+	if t.VectorSize() > 0 {
+		return 19
 	}
 	switch t.(type) {
 	case *cc.StructType:
-		return 12, true
+		return 12
 	case *cc.UnionType:
-		return 13, true
+		return 13
 	}
 	switch k := t.Kind(); {
 	case k == cc.Void:
-		return 0, true
+		return 0
 	case k == cc.Bool:
-		return 4, true
+		return 4
 	case k == cc.Ptr, k == cc.Array, k == cc.Function:
-		return 5, true
+		return 5
 	case k == cc.Enum, cc.IsIntegerType(t):
-		return 1, true
-	case cc.IsFloatingPointType(t):
-		return 8, true
+		return 1
 	case cc.IsComplexType(t):
-		return 9, true
+		return 9
 	}
-	return 0, false
+	return 8
 }
 
 // builtinResult gives the call x its value from the value of s on the stack, or
