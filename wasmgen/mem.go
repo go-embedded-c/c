@@ -149,6 +149,23 @@ func (m *module) staticValue(e cc.ExpressionNode, t cc.Type, seg *wasm.Segment, 
 		}
 		return nil
 	}
+	if isVec(t) {
+		// A vector leaf (an element of an array of vectors, a member): a
+		// compound literal of the same type, whose braced list is evaluated
+		// as its own object (the unlisted elements stay zero), then copied.
+		x, ok := strip(e).(*cc.PostfixExpression)
+		if !ok || x.Case != cc.PostfixExpressionComplit || !isVec(x.Type()) || x.Type().Size() != t.Size() {
+			return unsupported(e, "non-constant initializer")
+		}
+		tmp := wasm.Segment{Init: make([]byte, t.Size())}
+		for l := x.InitializerList; l != nil; l = l.InitializerList {
+			if err := m.staticInit(l.Initializer, &tmp); err != nil {
+				return err
+			}
+		}
+		copy(seg.Init[off:off+t.Size()], tmp.Init)
+		return nil
+	}
 	s, ok := scalarOf(t)
 	if !ok {
 		return unsupported(e, "initializer of type "+typeName(t))
