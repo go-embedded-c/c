@@ -242,6 +242,10 @@ var formerPanics = []struct{ src, msg, control string }{
 	// (FuzzSource, 2026-11-15, once seeded with attributes).
 	{"(000000 000 __attribute 0!00,", "expected direct declarator", "int x __attribute__((unused, used));"},
 	{"int x __attribute__((0, used));", "expected attribute value", "int x __attribute__((unused, used));"},
+	// The alias attribute without an argument list (FuzzSource, CI run
+	// 46275076331, go-embedded-c/c#70): the list was nil.
+	{"extern int b __attribute__((alias()));", "attribute alias expects a string literal", "int a; extern int b __attribute__((alias(\"a\")));"},
+	{"extern int b __attribute__((__alias__()));", "attribute alias expects a string literal", "int a; extern int b __attribute__((__alias__(\"a\")));"},
 }
 
 // TestEmptyVariadicArguments: `M()` for `M(A,...)` gives A and __VA_ARGS__

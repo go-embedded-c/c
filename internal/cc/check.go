@@ -2824,6 +2824,11 @@ func (n *AttributeValue) check(c *ctx, attr *Attributes) {
 			"__alias__",
 			"alias":
 
+			if n.ArgumentExpressionList == nil {
+				c.errors.add(errorf("%v: attribute alias expects a string literal", n.Position()))
+				break
+			}
+
 			e := n.ArgumentExpressionList.AssignmentExpression
 			if n.ArgumentExpressionList.ArgumentExpressionList != nil {
 				c.errors.add(errorf("%v: expected one expression", e.Position()))
