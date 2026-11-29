@@ -90,6 +90,31 @@ int main(void) {
 }
 `
 
+// builtinsProgram6: __builtin_constant_p of operands that cc/v4 does not
+// fold (they hold a call of an impure builtin), so that the generator decides:
+// null pointer constants, a string literal plus or minus zero, the same under
+// a cast, a nan of a cast string, and casts nested deeper than any guard.
+// Functions with the names of the builtins without their prefix are the
+// program's own. A compound literal and an index under a postfix operator.
+const builtinsProgram6 = `int printf(const char *, ...);
+static int clrsb(int x) { return x * 2; }
+static int constant_p(int x) { return x + 1; }
+static int choose_expr(int a, int b, int c) { return a * 100 + b * 10 + c; }
+struct S { int a; };
+#define C2(e) (double)(float)(e)
+int main(void) {
+	int arr[3] = { 4, 5, 6 };
+	printf("%d %d %d\n", clrsb(21), constant_p(41), choose_expr(1, 2, 3));
+	printf("%d%d%d%d%d%d\n", __builtin_constant_p((char *)__builtin_expect(0, 1)), __builtin_constant_p((char *)__builtin_expect(8, 1)),
+		__builtin_constant_p("hi" + __builtin_expect(0, 1)), __builtin_constant_p("hi" - __builtin_expect(0, 1)),
+		__builtin_constant_p("hi" + __builtin_expect(1, 1)), __builtin_constant_p((const char *)("hi" + __builtin_expect(0, 1))));
+	printf("%d%d%d\n", __builtin_constant_p(__builtin_nan((const char *)"")), __builtin_constant_p(__builtin_nan("")),
+		__builtin_constant_p(C2(C2(C2(C2(C2(C2(__builtin_inf()))))))));
+	printf("%d %d %d %d\n", ((struct S){ 3 }).a, arr[1], *&(int){ 7 }, __builtin_choose_expr(1, arr, arr)[2]);
+	return 0;
+}
+`
+
 // builtinMalformed: the builtins of this file with the wrong number or kind of
 // arguments. Each is refused, by the front end or the generator, and none
 // panics; they are seeds of FuzzCompile.
@@ -114,6 +139,17 @@ var builtinMalformed = []string{
 	"int main(void) { return __builtin_creall(); }",
 	"int main(void) { return __builtin_creall(1, 2); }",
 	"int main(void) { return __builtin_cimagl(\"s\"); }",
+	// A refusal inside an operand is the builtin's own.
+	"int main(void) { return __builtin_clrsb(1.5); }",
+	"int main(void) { return __builtin_clrsb(\"s\"); }",
+	"int main(void) { return __builtin_clrsb(__builtin_clrsb(1.5)); }",
+	"int main(void) { return __builtin_choose_expr(1, __builtin_clrsb(1.5), 3); }",
+	"int main(void) { return __builtin_choose_expr(0, 3, __builtin_clrsb(1.5)); }",
+	"int main(void) { __builtin_choose_expr(1, (void)__builtin_bcopy(1.5, 0, 1), 3); return 0; }",
+	"int main(void) { char b[2]; __builtin_bcopy(b, b, __builtin_clrsb(1.5)); return 0; }",
+	"int main(void) { char b[2]; __builtin_bcopy(b, __builtin_clrsb(1.5), 1); return 0; }",
+	"int main(void) { return __builtin_creall(__builtin_clrsb(1.5)); }",
+	"int main(void) { return __builtin_cimagl(__builtin_clrsb(1.5)); }",
 }
 
 func TestBuiltinMalformedRefused(t *testing.T) {

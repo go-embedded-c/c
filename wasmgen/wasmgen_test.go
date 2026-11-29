@@ -595,6 +595,7 @@ func TestAgainstClang(t *testing.T) {
 		builtinsProgram3,
 		builtinsProgram4,
 		builtinsProgram5,
+		builtinsProgram6,
 		staticInitProgram,
 		asmProgram,
 		modeProgram,

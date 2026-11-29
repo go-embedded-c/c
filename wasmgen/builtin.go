@@ -45,10 +45,8 @@ func (g *fgen) builtin(x *cc.PostfixExpression, name string, args []cc.Expressio
 	if name == "__ccgo__types_compatible_p" {
 		// internal/cc lowers __builtin_types_compatible_p(t1, t2) to this call
 		// of two compound literals, and has folded it to 0 or 1 (GCC manual,
-		// "Other Builtins"); the operands are not evaluated.
-		if err := arity(2); err != nil {
-			return true, err
-		}
+		// "Other Builtins"); the operands are not evaluated. internal/cc
+		// refuses any other number of arguments itself.
 		return true, g.folded(x, name)
 	}
 	b, isBuiltin := strings.CutPrefix(name, "__builtin_")
@@ -59,21 +57,15 @@ func (g *fgen) builtin(x *cc.PostfixExpression, name string, args []cc.Expressio
 	case "constant_p":
 		// 1 when the argument is a constant, as clang folds it at -O0: the
 		// argument is not evaluated (GCC manual, "Other Builtins").
-		if err := arity(1); err != nil {
-			return true, err
-		}
+		// internal/cc refuses any other number of arguments itself.
 		g.constant(constantP(args[0]), intScalar)
 		return true, g.builtinResult(x, intScalar)
 	case "choose_expr":
 		// The second operand when the first, an integer constant expression,
 		// is not zero, else the third; the other one is not evaluated.
-		if err := arity(3); err != nil {
-			return true, err
-		}
-		chosen, ok := chooseOperand(x)
-		if !ok {
-			return true, unsupported(x, name+" of something other than an integer constant expression")
-		}
+		// internal/cc refuses any other number of arguments, and a first
+		// operand that is not an integer constant expression, itself.
+		chosen := chooseOperand(x)
 		if isVoid(chosen.Type()) {
 			if err := g.effect(chosen); err != nil {
 				return true, err
