@@ -320,6 +320,8 @@ func TestCompileSeeds(t *testing.T) {
 
 var compileSeeds = []string{
 	"int main(void) { return 0; }",
+	// __builtin_constant_p, choose_expr, bcopy, clrsb and creall.
+	"const int ci = 3; char b[4]; int main(void) { long double _Complex z = 1.0L + 2.0iL; __builtin_bcopy(b, b + 1, 2); return __builtin_constant_p(ci) + __builtin_choose_expr(__builtin_constant_p(b), 1, 2) + __builtin_clrsb(-1) + __builtin_clrsbll(1) + (int)__builtin_creall(z) + __builtin_types_compatible_p(char *, const char *); }",
 	// Complex numbers.
 	"double _Complex f(double _Complex a, float _Complex b) { a *= b; return a / 2.0 + ~b - 1.0i; } int main(void) { double _Complex z = f(1.0 + 2.0i, 3.0f); return (int)__real__ z + (z != 0) + !z; }",
 	// Irreducible loops (dispatch blocks) and labels as values.
@@ -355,6 +357,9 @@ func FuzzCompile(f *testing.F) {
 	}
 	for _, r := range famRefusals {
 		f.Add([]byte(r.src))
+	}
+	for _, s := range builtinMalformed {
+		f.Add([]byte(s))
 	}
 	// Attributes with an argument, written without one: `attr`, `attr()`,
 	// `attr(,)` (go-embedded-c/c#71).
@@ -588,6 +593,8 @@ func TestAgainstClang(t *testing.T) {
 		builtinsProgram,
 		builtinsProgram2,
 		builtinsProgram3,
+		builtinsProgram4,
+		builtinsProgram5,
 		staticInitProgram,
 		asmProgram,
 		modeProgram,

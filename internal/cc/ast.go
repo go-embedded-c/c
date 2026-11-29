@@ -1346,6 +1346,7 @@ type Declarator struct {
 	write            int
 	addrTaken        bool
 	hasInitializer   bool
+	init             *Initializer
 	isAtomic         bool
 	isAuto           bool
 	isConst          bool

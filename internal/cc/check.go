@@ -2620,6 +2620,95 @@ func ts2String(a []TypeSpecifierCase) string {
 	return b.String()
 }
 
+// constantPFolds reports whether clang folds e, at -O0 and in the front end,
+// to a constant: what cc/v4 folds, and a const non-volatile arithmetic object
+// whose initializer folds, a character of a string literal, the difference of
+// two pointers into the same object at constant offsets.
+func constantPFolds(e ExpressionNode, depth int) bool {
+	if depth > 8 || e == nil {
+		return false
+	}
+	if e.Value() != Unknown {
+		return true
+	}
+	switch x := e.(type) {
+	case *PrimaryExpression:
+		if d, ok := x.ResolvedTo().(*Declarator); ok && d.init != nil && d.init.AssignmentExpression != nil && d.isConst && !d.isVolatile && IsArithmeticType(d.Type()) {
+			return constantPFolds(d.init.AssignmentExpression, depth+1)
+		}
+	case *UnaryExpression:
+		if x.Case == UnaryExpressionDeref {
+			if p, ok := x.CastExpression.(*PrimaryExpression); ok {
+				_, str := p.Value().(StringValue)
+				return str
+			}
+		}
+	case *AdditiveExpression:
+		if x.Case == AdditiveExpressionSub {
+			da, db := constantPObject(x.AdditiveExpression), constantPObject(x.MultiplicativeExpression)
+			if da != nil && da == db {
+				return true
+			}
+		}
+		if t := x.AdditiveExpression.Type(); t != nil && (t.Kind() == Ptr || t.Kind() == Array) && x.MultiplicativeExpression.Value() != Unknown {
+			zero := false
+			switch v := x.MultiplicativeExpression.Value().(type) {
+			case Int64Value:
+				zero = v == 0
+			case UInt64Value:
+				zero = v == 0
+			}
+			if p, ok := x.AdditiveExpression.(*PrimaryExpression); ok && zero {
+				_, str := p.Value().(StringValue)
+				return str
+			}
+		}
+	case *CastExpression:
+		if x.Case == CastExpressionCast {
+			return constantPFolds(x.CastExpression, depth+1)
+		}
+	case *PostfixExpression:
+		if p, ok := x.PostfixExpression.(*PrimaryExpression); ok && x.Case == PostfixExpressionCall && p.Token.SrcStr() == "__builtin_expect" && x.ArgumentExpressionList != nil {
+			return constantPFolds(x.ArgumentExpressionList.AssignmentExpression, depth+1)
+		}
+	}
+	return false
+}
+
+// constantPObject returns the object a pointer expression &x, &x[constant],
+// an array x, or one of them plus or minus a constant points into.
+func constantPObject(e ExpressionNode) *Declarator {
+	switch x := e.(type) {
+	case *PrimaryExpression:
+		if d, ok := x.ResolvedTo().(*Declarator); ok && d.Type() != nil && d.Type().Kind() == Array {
+			return d
+		}
+	case *UnaryExpression:
+		if x.Case == UnaryExpressionAddrof {
+			return constantPLvalue(x.CastExpression)
+		}
+	case *AdditiveExpression:
+		if (x.Case == AdditiveExpressionAdd || x.Case == AdditiveExpressionSub) && x.MultiplicativeExpression.Value() != Unknown {
+			return constantPObject(x.AdditiveExpression)
+		}
+	}
+	return nil
+}
+
+func constantPLvalue(e ExpressionNode) *Declarator {
+	switch x := e.(type) {
+	case *PrimaryExpression:
+		if d, ok := x.ResolvedTo().(*Declarator); ok {
+			return d
+		}
+	case *PostfixExpression:
+		if x.Case == PostfixExpressionIndex && x.ExpressionList != nil && x.ExpressionList.Value() != Unknown {
+			return constantPObject(x.PostfixExpression)
+		}
+	}
+	return nil
+}
+
 func volatileAttr(attr *Attributes, isVolatile bool) *Attributes {
 	if !isVolatile {
 		return attr
@@ -4768,9 +4857,21 @@ func (n *CastExpression) check(c *ctx, mode flags) (r Type) {
 }
 
 func (n *TypeName) check(c *ctx) (r Type) {
-	var dummy, isConst bool
+	var dummy, isConst, isVolatile bool
 	var dummyInt int
-	n.typ = n.AbstractDeclarator.check(c, n.SpecifierQualifierList.check(c, &dummy, &isConst, &dummy, &dummy, &dummyInt))
+	base := n.SpecifierQualifierList.check(c, &dummy, &isConst, &isVolatile, &dummy, &dummyInt)
+	if (isConst || isVolatile) && base != nil && base != Invalid {
+		var a Attributes
+		if x := base.Attributes(); x != nil {
+			a = *x
+		}
+		attr := constAttr(volatileAttr(&a, isVolatile), isConst)
+		var err error
+		if base, err = mergeAttr(base, attr); err != nil {
+			c.errors.add(errorf("%v", err))
+		}
+	}
+	n.typ = n.AbstractDeclarator.check(c, base)
 	return n.Type()
 }
 
@@ -5072,7 +5173,34 @@ out:
 				break out
 			}
 
-			n.val = bool2int(args[0].Type().IsCompatible(args[1].Type()))
+			var compat func(a, b Type) bool
+			compat = func(a, b Type) bool {
+				if ea, ok := a.(*EnumType); ok {
+					if eb, ok := b.(*EnumType); ok && ea != eb && ea.forward == nil && eb.forward == nil && ea.tag.SrcStr() == "" && eb.tag.SrcStr() == "" {
+						return false
+					}
+				}
+				if !a.IsCompatible(b) {
+					return false
+				}
+				pa, ok := a.(*PointerType)
+				pb, ok2 := b.(*PointerType)
+				if !ok || !ok2 {
+					return true
+				}
+				ea, eb := pa.Elem(), pb.Elem()
+				if ea.Attributes().IsConst() != eb.Attributes().IsConst() || ea.Attributes().IsVolatile() != eb.Attributes().IsVolatile() {
+					return false
+				}
+				return compat(ea, eb)
+			}
+			typeOf := func(e ExpressionNode) Type {
+				if p, ok := e.(*PostfixExpression); ok && p.Case == PostfixExpressionComplit && p.TypeName != nil && p.TypeName.Type() != nil {
+					return p.TypeName.Type()
+				}
+				return e.Type()
+			}
+			n.val = bool2int(compat(typeOf(args[0]), typeOf(args[1])))
 			break out
 		case "__builtin_constant_p":
 			n.PostfixExpression.check(c, mode.add(decay|implicitFuncDef))
@@ -5083,7 +5211,7 @@ out:
 				break out
 			}
 
-			n.val = bool2int(n.Pure() && args[0].Value() != Unknown)
+			n.val = bool2int(n.Pure() && constantPFolds(args[0], 0))
 			break out
 		case "__builtin_choose_expr":
 			n.PostfixExpression.check(c, mode.add(decay|implicitFuncDef))
@@ -5101,7 +5229,6 @@ out:
 				n.val = args[2].Value()
 				n.typ = args[2].Type()
 			default:
-				trc("%T(%[1]v)", n.Value())
 				c.errors.add(errorf("%v: expected an integer constant expression: (%s)", args[0].Position(), NodeSource(args[0])))
 			}
 			break out

@@ -36,17 +36,67 @@ var (
 // builtin compiles the call x of the builtin name, when it is one compiled
 // here; ok is false otherwise.
 func (g *fgen) builtin(x *cc.PostfixExpression, name string, args []cc.ExpressionNode) (ok bool, err error) {
-	b, isBuiltin := strings.CutPrefix(name, "__builtin_")
-	if !isBuiltin {
-		return false, nil
-	}
 	arity := func(n int) error {
 		if len(args) != n {
 			return unsupported(x, name+" with "+strconv.Itoa(len(args))+" arguments")
 		}
 		return nil
 	}
+	if name == "__ccgo__types_compatible_p" {
+		// internal/cc lowers __builtin_types_compatible_p(t1, t2) to this call
+		// of two compound literals, and has folded it to 0 or 1 (GCC manual,
+		// "Other Builtins"); the operands are not evaluated.
+		if err := arity(2); err != nil {
+			return true, err
+		}
+		return true, g.folded(x, name)
+	}
+	b, isBuiltin := strings.CutPrefix(name, "__builtin_")
+	if !isBuiltin {
+		return false, nil
+	}
 	switch b {
+	case "constant_p":
+		// 1 when the argument is a constant, as clang folds it at -O0: the
+		// argument is not evaluated (GCC manual, "Other Builtins").
+		if err := arity(1); err != nil {
+			return true, err
+		}
+		g.constant(constantP(args[0]), intScalar)
+		return true, g.builtinResult(x, intScalar)
+	case "choose_expr":
+		// The second operand when the first, an integer constant expression,
+		// is not zero, else the third; the other one is not evaluated.
+		if err := arity(3); err != nil {
+			return true, err
+		}
+		chosen, ok := chooseOperand(x)
+		if !ok {
+			return true, unsupported(x, name+" of something other than an integer constant expression")
+		}
+		if isVoid(chosen.Type()) {
+			if err := g.effect(chosen); err != nil {
+				return true, err
+			}
+			return true, g.builtinResult(x, scalar{})
+		}
+		from, err := g.rvalue(chosen)
+		if err != nil {
+			return true, err
+		}
+		return true, g.builtinResult(x, from)
+	case "bcopy":
+		// bcopy(src, dst, n) is memmove(dst, src, n) (GCC manual, "Other
+		// Builtins"); clang emits memory.copy unless n is 0.
+		if err := arity(3); err != nil {
+			return true, err
+		}
+		return true, g.bcopy(x, args)
+	case "clrsb", "clrsbl", "clrsbll":
+		if err := arity(1); err != nil {
+			return true, err
+		}
+		return true, g.clrsb(x, b, args[0])
 	case "creal", "crealf", "cimag", "cimagf":
 		// __real__ and __imag__ of the argument converted to the complex
 		// type of the builtin's result's precision.

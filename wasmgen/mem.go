@@ -285,6 +285,11 @@ func strip(e cc.ExpressionNode) cc.ExpressionNode {
 				e = x.PrimaryExpression
 				continue
 			}
+			if c := chosen(x); c != cc.ExpressionNode(x) {
+				// __builtin_choose_expr is its value operand.
+				e = c
+				continue
+			}
 		case *cc.CastExpression:
 			if x.Case == cc.CastExpressionUnary {
 				e = x.UnaryExpression

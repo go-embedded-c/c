@@ -733,6 +733,7 @@ arith-rand-ll.c
 arith-rand.c
 ashldi-1.c
 ashrdi-1.c
+bcp-1.c
 bf-layout-1.c
 bf-pack-1.c
 bf-sign-1.c
@@ -760,12 +761,14 @@ builtin-prefetch-3.c
 builtin-prefetch-4.c
 builtin-prefetch-5.c
 builtin-prefetch-6.c
+builtin-types-compatible-p.c
 builtins/20010124-1-lib.c
 builtins/20010124-1.c
 builtins/abs-1-lib.c
 builtins/abs-1.c
 builtins/abs-2.c
 builtins/complex-1-lib.c
+builtins/complex-1.c
 builtins/fputs-lib.c
 builtins/lib/abs.c
 builtins/lib/bfill.c
@@ -796,6 +799,7 @@ builtins/lib/strstr.c
 builtins/memchr.c
 builtins/memcmp.c
 builtins/memmove-2.c
+builtins/memmove.c
 builtins/memops-asm-lib.c
 builtins/memops-asm.c
 builtins/mempcpy-2.c
@@ -1069,6 +1073,7 @@ pr17078-1.c
 pr17133.c
 pr17252.c
 pr19005.c
+pr19449.c
 pr19515.c
 pr19606.c
 pr19687.c

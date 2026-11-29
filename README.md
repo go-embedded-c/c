@@ -21,7 +21,7 @@ is checked against a reference, never against expectations written by hand.
 |---|---|---|
 | M0 oracle harness | `internal/oracle`, `cmd/coracle`, golden file, corpus runner, cc/v4 parse smoke test | **done** |
 | M1 front end | package `cell`: splitter, declaration/statement classification, hoisting, embedded headers, defines/uses with `Def`, prelude; go-notebook's C language is built on it (v0.2.1). The wasm32 `ABI` is not yet upstreamed. | **done** |
-| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode`, `packed` and `alias` attributes (variables and functions defined in the unit), clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, `__label__` local label declarations (also inside statement expressions) and the static initialisation of a flexible array member (the outermost structure of an object of static storage duration, as clang accepts it; [GCC, Zero Length](https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html)). 1690 gcc torture files run as under clang | **in progress** |
+| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode`, `packed` and `alias` attributes (variables and functions defined in the unit), clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, `__label__` local label declarations (also inside statement expressions) and the static initialisation of a flexible array member (the outermost structure of an object of static storage duration, as clang accepts it; [GCC, Zero Length](https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html)). 1695 gcc torture files run as under clang | **in progress** |
 | M3 cell runtime | shared memory/table session, cell linker, WASI host, limits | planned |
 | M4 – M5 | notebook bridge, conformance and performance | planned |
 
@@ -420,6 +420,32 @@ what clang 23.1.4 emits for wasm32:
   `_Bool` 4, a pointer, array, function or string 5, a floating type 8, a
   complex type 9, a structure 12, a union 13 and a GNU vector 19. A type
   outside these is refused.
+- `__builtin_constant_p(e)` ([GCC, Other
+  Builtins](https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html)) is
+  decided by the front end, as clang does at `-O0`, and `e` is not evaluated:
+  1 for an expression without side effects that folds to a constant, a
+  `const` object of arithmetic type with a constant initializer, a character
+  of a string literal, the difference of two pointers into one object,
+  `__builtin_inf`, `__builtin_nan` of a string literal and `__builtin_expect`
+  of constants; for a pointer, 1 for a null constant or a string literal and
+  0 for the address of an object; 0 for an aggregate. clang at `-O1` and
+  above also asks the optimiser (`llvm.is.constant`), so the answer can
+  differ by optimisation level; GCC's `bcp-1.c` checks the optimised answers
+  only under `__OPTIMIZE__`.
+- `__builtin_choose_expr(c, a, b)` is the chosen operand, the other one not
+  evaluated; its type is the chosen operand's, so `sizeof`, a `void`
+  operand, a structure and a static initialiser follow. A first operand that
+  is not an integer constant is refused by the front end, and so is the call
+  as the left side of an assignment.
+- `__builtin_types_compatible_p(t1, t2)` is a constant. A vendorcc patch
+  gives a type name the `const` and `volatile` of its specifiers, so
+  `char *` and `const char *` are not compatible (`int` and `const int` are:
+  top-level qualifiers are ignored).
+- `__builtin_bcopy(src, dst, n)` copies with `memory.copy` when `n` is not
+  0, as clang does; `__builtin_clrsb`, `clrsbl` and `clrsbll` are
+  `clz(x < 0 ? ~x : x) - 1`, 32 bits for `int` and `long`, 64 for
+  `long long` ([GCC, Bit Operation
+  Builtins](https://gcc.gnu.org/onlinedocs/gcc/Bit-Operation-Builtins.html)).
 - Library functions called by their `__builtin_` name go to wasi-libc:
   - `fprintf`, `sprintf` and `snprintf`;
   - `memmove`, `mempcpy`, `stpcpy`, `bzero`, `index` and `rindex`, with
@@ -534,6 +560,8 @@ calls compiler-rt's soft-float routines, as clang 23.1.4 emits them
   routine: `__addtf3`, `__subtf3`, `__multf3` and `__divtf3` on parts,
   `__multc3` and `__divtc3` on whole values, and `__eqtf2` and `__netf2`.
   A static initialiser takes a real constant only.
+- `__builtin_creall` and `__builtin_cimagl` load the part of a `long double`
+  complex value, as clang does.
 - `__builtin_conj`, `conjf`, `conjl`, `creal`, `crealf`, `cimag` and
   `cimagf`. cc/v4 did not declare them, which made them implicit `int`
   functions; a vendorcc patch declares them.
@@ -548,7 +576,6 @@ calls compiler-rt's soft-float routines, as clang 23.1.4 emits them
 - Refused:
   - `_Complex signed char` and `_Complex unsigned char`, which the front end
     (cc/v4) does not type;
-  - `__builtin_creall` and `__builtin_cimagl`;
   - `*=` or `/=` of a scalar by a complex value, whose real part is not the
     scalar times the real part.
 
@@ -685,7 +712,13 @@ does for structures, is the fifth):
   misaligning a `long long` in the varargs buffer, on the side that is
   ours.
 - `TestCorpusGCCTorture` counts what happens to each torture file. On
-  2026-11-29, with the static initialisation of a flexible array member, 1690
+  2026-11-29, with `__builtin_constant_p`, `choose_expr`, `bcopy`, `clrsb`,
+  `creall`, `cimagl` and `types_compatible_p`, 1695 files ran the same as
+  under clang, 5 gained and none lost (`bcp-1.c`,
+  `builtin-types-compatible-p.c`, `builtins/complex-1.c`,
+  `builtins/memmove.c`, `pr19449.c`; the gap is 18 of the 1713 files clang
+  compiles); earlier the same day, with the static
+  initialisation of a flexible array member, 1690
   files ran the same as under clang, 2 gained and none lost (`pr33382.c`,
   `20010924-1.c`; the gap is 20 of the 1713 files clang compiles); earlier
   the same day, with the `alias` attribute, 1688 files ran the same as under

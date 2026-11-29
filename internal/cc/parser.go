@@ -1390,6 +1390,7 @@ func (p *parser) initDeclarator(ds *DeclarationSpecifiers, d *Declarator, declar
 		r.Case = InitDeclaratorInit
 		r.Token = p.shift(false)
 		r.Initializer = p.initializer(nil)
+		d.init = r.Initializer
 	}
 	return r
 }
