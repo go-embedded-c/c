@@ -73,15 +73,15 @@ func callOf(e cc.ExpressionNode) (string, []cc.ExpressionNode) {
 	if !ok || x.Case != cc.PostfixExpressionCall {
 		return "", nil
 	}
-	d := functionDesignator(x.PostfixExpression)
-	if d == nil {
-		return "", nil
+	name := "" // a call through a pointer has no name
+	if d := functionDesignator(x.PostfixExpression); d != nil {
+		name = d.Name()
 	}
 	var args []cc.ExpressionNode
 	for l := x.ArgumentExpressionList; l != nil; l = l.ArgumentExpressionList {
 		args = append(args, l.AssignmentExpression)
 	}
-	return d.Name(), args
+	return name, args
 }
 
 // constantInt is intValue, seeing through __builtin_expect of a constant.
@@ -162,14 +162,12 @@ func chooseOperand(x *cc.PostfixExpression) cc.ExpressionNode {
 // that it can be an lvalue or an aggregate; any other expression is returned
 // as it is.
 func chosen(x *cc.PostfixExpression) cc.ExpressionNode {
-	if x.Case != cc.PostfixExpressionCall {
-		return x
+	if x.Case == cc.PostfixExpressionCall {
+		if d := functionDesignator(x.PostfixExpression); d != nil && d.Name() == "__builtin_choose_expr" {
+			return chooseOperand(x)
+		}
 	}
-	d := functionDesignator(x.PostfixExpression)
-	if d == nil || d.Name() != "__builtin_choose_expr" {
-		return x
-	}
-	return chooseOperand(x)
+	return x
 }
 
 // bcopy compiles __builtin_bcopy(src, dst, n): the arguments in order, then

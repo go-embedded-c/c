@@ -100,16 +100,18 @@ const builtinsProgram6 = `int printf(const char *, ...);
 static int clrsb(int x) { return x * 2; }
 static int constant_p(int x) { return x + 1; }
 static int choose_expr(int a, int b, int c) { return a * 100 + b * 10 + c; }
+static int id(void) { return 1; }
 struct S { int a; };
 #define C2(e) (double)(float)(e)
 int main(void) {
-	int arr[3] = { 4, 5, 6 };
+	int arr[3] = { 4, 5, 6 }, l = 1; char buf[4] = "abc"; int (*fp)(void) = id;
 	printf("%d %d %d\n", clrsb(21), constant_p(41), choose_expr(1, 2, 3));
 	printf("%d%d%d%d%d%d\n", __builtin_constant_p((char *)__builtin_expect(0, 1)), __builtin_constant_p((char *)__builtin_expect(8, 1)),
 		__builtin_constant_p("hi" + __builtin_expect(0, 1)), __builtin_constant_p("hi" - __builtin_expect(0, 1)),
 		__builtin_constant_p("hi" + __builtin_expect(1, 1)), __builtin_constant_p((const char *)("hi" + __builtin_expect(0, 1))));
 	printf("%d%d%d\n", __builtin_constant_p(__builtin_nan((const char *)"")), __builtin_constant_p(__builtin_nan("")),
 		__builtin_constant_p(C2(C2(C2(C2(C2(C2(__builtin_inf()))))))));
+	printf("%d%d%d\n", __builtin_constant_p(((struct S){ l++ }).a), __builtin_constant_p(fp()), __builtin_constant_p(__builtin_nan(buf + 1)));
 	printf("%d %d %d %d\n", ((struct S){ 3 }).a, arr[1], *&(int){ 7 }, __builtin_choose_expr(1, arr, arr)[2]);
 	return 0;
 }
