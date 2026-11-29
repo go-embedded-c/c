@@ -173,6 +173,16 @@ func FuzzSource(f *testing.F) {
 	f.Add([]byte(modeSource))
 	f.Add([]byte(packedSource))
 	f.Add([]byte(bitfieldSource))
+	// The alias attribute and its misuses: the target is untrusted text.
+	for _, s := range []string{
+		"int a[10]; extern int b[10] __attribute__ ((alias(\"a\")));",
+		"extern int b __attribute__ ((alias(\"b\")));",
+		"extern int b __attribute__ ((alias(\"c\"))); extern int c __attribute__ ((alias(\"b\")));",
+		"int a; int f(void) __attribute__ ((alias(\"a\"))); extern long b __attribute__ ((__alias__(\"a\", \"a\")));",
+		"extern int b __attribute__ ((alias(1))); extern int c __attribute__ ((alias));",
+	} {
+		f.Add([]byte(s))
+	}
 	f.Fuzz(func(t *testing.T, src []byte) {
 		if len(src) > 4096 {
 			return
@@ -232,6 +242,10 @@ var formerPanics = []struct{ src, msg, control string }{
 	// (FuzzSource, 2026-11-15, once seeded with attributes).
 	{"(000000 000 __attribute 0!00,", "expected direct declarator", "int x __attribute__((unused, used));"},
 	{"int x __attribute__((0, used));", "expected attribute value", "int x __attribute__((unused, used));"},
+	// The alias attribute without an argument list (FuzzSource, CI run
+	// 46275076331, go-embedded-c/c#70): the list was nil.
+	{"extern int b __attribute__((alias()));", "attribute alias expects a string literal", "int a; extern int b __attribute__((alias(\"a\")));"},
+	{"extern int b __attribute__((__alias__()));", "attribute alias expects a string literal", "int a; extern int b __attribute__((__alias__(\"a\")));"},
 }
 
 // TestEmptyVariadicArguments: `M()` for `M(A,...)` gives A and __VA_ARGS__

@@ -718,6 +718,8 @@
 991227-1.c
 991228-1.c
 alias-1.c
+alias-2.c
+alias-3.c
 alias-access-path-1.c
 alias-access-path-2.c
 align-1.c

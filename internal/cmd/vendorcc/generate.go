@@ -20,6 +20,15 @@ type filePatch struct {
 
 var patches = []filePatch{
 	{
+		File: "check.go",
+		Why:  "`__attribute__((alias))` without an argument list dereferenced a nil list (FuzzSource, go-embedded-c/c#70)",
+		Old:  "\t\t\t\"alias\":\n\n\t\t\te := n.ArgumentExpressionList.AssignmentExpression\n",
+		New: "\t\t\t\"alias\":\n\n\t\t\tif n.ArgumentExpressionList == nil {\n" +
+			"\t\t\t\tc.errors.add(errorf(\"%v: attribute alias expects a string literal\", n.Position()))\n" +
+			"\t\t\t\tbreak\n\t\t\t}\n\n" +
+			"\t\t\te := n.ArgumentExpressionList.AssignmentExpression\n",
+	},
+	{
 		File: "cc.go",
 		Why:  "a budget for macro replacement (go-embedded-c/c#11)",
 		Old:  "\tHasBuiltin func(name string) bool\n",
