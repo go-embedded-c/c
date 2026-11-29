@@ -1,7 +1,6 @@
 package cparse_test
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -178,11 +177,6 @@ func FuzzSource(f *testing.F) {
 		if len(src) > 4096 {
 			return
 		}
-		// The known hang (TestKnownHangEnum): `enum` then EOF. Excluded so the
-		// fuzz job can look for others; delete with the parser fix.
-		if bytes.HasSuffix(bytes.TrimRight(src, " \t\r\n"), []byte("enum")) {
-			return
-		}
 		var err error
 		fuzzdeadline.Run(t, fuzzdeadline.Bound, fmt.Sprintf("%d bytes", len(src)), func() {
 			err = fr.Source("fuzz.c", src, cparse.Check)
@@ -194,20 +188,17 @@ func FuzzSource(f *testing.F) {
 	})
 }
 
-// TestKnownHangEnum: the input FuzzSource found at once with the per-input
-// bound (2026-11-29): a lone `enum` never returns from cc/v4 (EOF where an
-// identifier or '{' is expected, the same family as the EOF loops in
-// formerPanics). It is skipped, not seeded in testdata/fuzz, because a seed
-// that fails would turn every `go test` red until the parser is fixed (a
-// separate change). Delete the Skip with the fix: the test then asserts that
-// `enum` is refused within the bound.
-func TestKnownHangEnum(t *testing.T) {
-	t.Skip("cc/v4 does not terminate on a lone `enum`; the fix is a separate PR")
-	fr := front(t)
-	var err error
-	fuzzdeadline.Run(t, fuzzdeadline.Bound, "enum", func() { err = fr.Source("hang.c", []byte("enum"), cparse.Check) })
-	if err == nil {
-		t.Error("`enum` alone was accepted")
+// TestEnumAtEOFRefused: `enum` then the end of input hung cc/v4 (found by
+// FuzzSource under the per-input bound, 2026-11-29): each is an error, and
+// must come back within the bound.
+func TestEnumAtEOFRefused(t *testing.T) {
+	for _, src := range []string{"enum", "enum ", "int enum", "enum\n", "const enum", "enum x : ", "enum : ", "enum x {", "struct", "union ", "int struct", "enum x { A,"} {
+		fr := front(t)
+		var err error
+		fuzzdeadline.Run(t, fuzzdeadline.Bound, fmt.Sprintf("%q", src), func() { err = fr.Source("hang.c", []byte(src), cparse.Check) })
+		if err == nil {
+			t.Errorf("%q was accepted", src)
+		}
 	}
 }
 
