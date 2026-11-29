@@ -14,6 +14,7 @@ import (
 	"github.com/tetratelabs/wazero"
 
 	"github.com/go-embedded-c/c/internal/cparse"
+	"github.com/go-embedded-c/c/internal/fuzzdeadline"
 	"github.com/go-embedded-c/c/internal/oracle"
 	"github.com/go-embedded-c/c/internal/oracle/oracletest"
 	"github.com/go-embedded-c/c/wasmgen"
@@ -353,11 +354,22 @@ func FuzzCompile(f *testing.F) {
 		if len(src) > 4096 {
 			return
 		}
-		ast, err := front.Translate("t.c", src)
-		if err != nil {
+		var (
+			obj      []byte
+			err      error
+			rejected bool
+		)
+		fuzzdeadline.Run(t, fuzzdeadline.Bound, fmt.Sprintf("%d bytes", len(src)), func() {
+			ast, terr := front.Translate("t.c", src)
+			if terr != nil {
+				rejected = true
+				return
+			}
+			obj, err = wasmgen.Compile(ast, "t.c")
+		})
+		if rejected {
 			return
 		}
-		obj, err := wasmgen.Compile(ast, "t.c")
 		var u *wasmgen.Unsupported
 		if errors.As(err, &u) {
 			return

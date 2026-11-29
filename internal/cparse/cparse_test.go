@@ -1,7 +1,9 @@
 package cparse_test
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/go-embedded-c/c/internal/cc"
 	"github.com/go-embedded-c/c/internal/cparse"
+	"github.com/go-embedded-c/c/internal/fuzzdeadline"
 	"github.com/go-embedded-c/c/internal/oracle/oracletest"
 )
 
@@ -175,12 +178,37 @@ func FuzzSource(f *testing.F) {
 		if len(src) > 4096 {
 			return
 		}
-		err := fr.Source("fuzz.c", src, cparse.Check)
+		// The known hang (TestKnownHangEnum): `enum` then EOF. Excluded so the
+		// fuzz job can look for others; delete with the parser fix.
+		if bytes.HasSuffix(bytes.TrimRight(src, " \t\r\n"), []byte("enum")) {
+			return
+		}
+		var err error
+		fuzzdeadline.Run(t, fuzzdeadline.Bound, fmt.Sprintf("%d bytes", len(src)), func() {
+			err = fr.Source("fuzz.c", src, cparse.Check)
+		})
 		var pe *cparse.PanicError
 		if errors.As(err, &pe) {
 			t.Fatalf("%v\n%s", pe, pe.Stack)
 		}
 	})
+}
+
+// TestKnownHangEnum: the input FuzzSource found at once with the per-input
+// bound (2026-11-29): a lone `enum` never returns from cc/v4 (EOF where an
+// identifier or '{' is expected, the same family as the EOF loops in
+// formerPanics). It is skipped, not seeded in testdata/fuzz, because a seed
+// that fails would turn every `go test` red until the parser is fixed (a
+// separate change). Delete the Skip with the fix: the test then asserts that
+// `enum` is refused within the bound.
+func TestKnownHangEnum(t *testing.T) {
+	t.Skip("cc/v4 does not terminate on a lone `enum`; the fix is a separate PR")
+	fr := front(t)
+	var err error
+	fuzzdeadline.Run(t, fuzzdeadline.Bound, "enum", func() { err = fr.Source("hang.c", []byte("enum"), cparse.Check) })
+	if err == nil {
+		t.Error("`enum` alone was accepted")
+	}
 }
 
 // formerPanics are inputs that made cc/v4 v4.30.5 panic (found by

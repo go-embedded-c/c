@@ -1,12 +1,14 @@
 package cell
 
 import (
+	"fmt"
 	"io/fs"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/go-embedded-c/c/headers"
+	"github.com/go-embedded-c/c/internal/fuzzdeadline"
 )
 
 func chunkTexts(src string, cs []Chunk) []string {
@@ -421,8 +423,10 @@ func FuzzAnalyze(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, src []byte) {
-		a := Analyze(src, Context{}, Limits{MaxBytes: 4096})
-		ctx := Context{}.Extend(a)
-		Analyze(src, ctx, Limits{MaxBytes: 4096})
+		fuzzdeadline.Run(t, fuzzdeadline.Bound, fmt.Sprintf("%d bytes", len(src)), func() {
+			a := Analyze(src, Context{}, Limits{MaxBytes: 4096})
+			ctx := Context{}.Extend(a)
+			Analyze(src, ctx, Limits{MaxBytes: 4096})
+		})
 	})
 }
