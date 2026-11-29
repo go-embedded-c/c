@@ -2793,9 +2793,11 @@ func (n InitializerCase) String() string {
 type Initializer struct {
 	field  *Field
 	nelems int64
-	off    int64
-	order  int64
-	parent *Initializer
+
+	famInits []Type // go-embedded-c patch, see fam.go
+	off      int64
+	order    int64
+	parent   *Initializer
 	typer
 	valuer
 	AssignmentExpression ExpressionNode
