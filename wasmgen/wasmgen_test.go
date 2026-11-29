@@ -83,11 +83,11 @@ func TestInt128Refusals(t *testing.T) {
 			t.Errorf("%q: %v, want unsupported %q", body, err, refused)
 		}
 	}
-	_, err = compile(t, f, pre+"S f(S d) { return d ?: d; } int main(void) { return 0; }")
-	var un *wasmgen.Unsupported
-	if !errors.As(err, &un) || un.What != "?: without a middle operand" {
+	// `d ?: d` is compiled (elvis.go).
+	if _, err = compile(t, f, pre+"S f(S d) { return d ?: d; } int main(void) { return 0; }"); err != nil {
 		t.Errorf("?: of an __int128: %v", err)
 	}
+	var un *wasmgen.Unsupported
 	// Each nested operation enters one level: past the limit the
 	// expression is refused, not walked to a stack overflow. The refusal is
 	// at a negation: one at the leaf would mean the walk went all the way
@@ -178,8 +178,6 @@ func TestUnsupported(t *testing.T) {
 		{"int main(int c, char **v, char **e) { return 0; }", "main with parameters other than (int, char **)"},
 		{"int f(int i) { typedef struct { int c[i + 2]; } c; return sizeof(c) * 3; } int main(void) { return f(1); }", "variable-length type"},
 		{"int f(int i) { return sizeof(int[i]); } int main(void) { return f(1); }", "sizeof of a variable-length type"},
-		{"int main(void) { int x = 1; switch (x) { case 1 ... 3: return 1; } return 0; }", "case range"},
-		{"int main(void) { int x = 1; return x ?: 2; }", "?: without a middle operand"},
 		{"struct S { long double d; }; struct S f(struct S s) { return s; } int main(void) { return 0; }", "parameter of type struct S {d long double}"},
 		{"struct S { long double d[1]; }; int g(struct S); int main(void) { struct S s = {1}; return g(s); }", "parameter of type struct S {d array of 1 long double}"},
 		{"int main(void) { int x = ({ goto a; 1; }); a: return x; }", "label or goto in a statement expression"},
@@ -358,6 +356,17 @@ func FuzzCompile(f *testing.F) {
 	for _, r := range famRefusals {
 		f.Add([]byte(r.src))
 	}
+	// `x ?: y` and case ranges, a huge one included, and the invalid
+	// overlaps.
+	for _, s := range gnuPrograms {
+		f.Add([]byte(s))
+	}
+	for _, s := range gnuInvalid {
+		f.Add([]byte(s))
+	}
+	for _, r := range gnuRefused {
+		f.Add([]byte(r.src))
+	}
 	for _, s := range builtinMalformed {
 		f.Add([]byte(s))
 	}
@@ -392,11 +401,12 @@ func FuzzCompile(f *testing.F) {
 			return
 		}
 		var u *wasmgen.Unsupported
-		if errors.As(err, &u) {
+		var inv *wasmgen.Invalid
+		if errors.As(err, &u) || errors.As(err, &inv) {
 			return
 		}
 		if err != nil {
-			t.Fatalf("%q: an error that is not *Unsupported: %v", src, err)
+			t.Fatalf("%q: an error that is not *Unsupported or *Invalid: %v", src, err)
 		}
 		if _, err := rt.CompileModule(ctx, obj); err != nil {
 			t.Fatalf("%q: invalid module: %v", src, err)

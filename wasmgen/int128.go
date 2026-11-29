@@ -104,6 +104,10 @@ func (g *fgen) iAddr(e cc.ExpressionNode, to cc.Type) error {
 		return err
 	}
 	defer func() { g.depth-- }()
+	if p, ok := g.pinned(e); ok && p.mem && isI128(e.Type()) {
+		g.slotAddress(p.slot)
+		return nil
+	}
 	e = strip(e)
 	if !isI128(e.Type()) {
 		return g.iFromOther(e, to)
@@ -166,14 +170,16 @@ func (g *fgen) iAddr(e cc.ExpressionNode, to cc.Type) error {
 	case *cc.AssignmentExpression:
 		return g.iAssign(x, true)
 	case *cc.ConditionalExpression:
-		if x.ExpressionList == nil {
-			return unsupported(x, "?: without a middle operand")
+		mid, release, err := g.elvis(x)
+		if err != nil {
+			return err
 		}
+		defer release()
 		if err := g.condition(x.LogicalOrExpression); err != nil {
 			return err
 		}
 		g.op(opIf, byte(wasm.I32))
-		if err := g.iAddr(x.ExpressionList, t); err != nil {
+		if err := g.iAddr(mid, t); err != nil {
 			return err
 		}
 		g.op(opElse)

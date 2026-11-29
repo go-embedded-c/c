@@ -122,6 +122,10 @@ func (g *fgen) ldAddr(e cc.ExpressionNode) error {
 		return err
 	}
 	defer func() { g.depth-- }()
+	if p, ok := g.pinned(e); ok && p.mem && isLD(e.Type()) {
+		g.slotAddress(p.slot)
+		return nil
+	}
 	e = strip(e)
 	if isLDCx(e.Type()) {
 		// Its real part, at the start of its 32 bytes (ldcx.go).
@@ -179,14 +183,16 @@ func (g *fgen) ldAddr(e cc.ExpressionNode) error {
 		if x.Case == cc.ConditionalExpressionLOr {
 			return g.ldAddr(x.LogicalOrExpression)
 		}
-		if x.ExpressionList == nil {
-			return unsupported(x, "?: without a middle operand")
+		mid, release, err := g.elvis(x)
+		if err != nil {
+			return err
 		}
+		defer release()
 		if err := g.condition(x.LogicalOrExpression); err != nil {
 			return err
 		}
 		g.op(opIf, byte(wasm.I32))
-		if err := g.ldAddr(x.ExpressionList); err != nil {
+		if err := g.ldAddr(mid); err != nil {
 			return err
 		}
 		g.op(opElse)

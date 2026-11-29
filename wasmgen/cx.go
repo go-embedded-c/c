@@ -252,14 +252,16 @@ func (g *fgen) cxComputed(e cc.ExpressionNode) (bool, error) {
 		if x.Case != cc.ConditionalExpressionCond {
 			break
 		}
-		if x.ExpressionList == nil {
-			return true, unsupported(x, "?: without a middle operand")
+		mid, release, err := g.elvis(x)
+		if err != nil {
+			return true, err
 		}
+		defer release()
 		if err := g.condition(x.LogicalOrExpression); err != nil {
 			return true, err
 		}
 		g.op(opIf, byte(wasm.I32))
-		if err := g.aggAddrAs(x.ExpressionList, t); err != nil {
+		if err := g.aggAddrAs(mid, t); err != nil {
 			return true, err
 		}
 		g.op(opElse)

@@ -157,6 +157,10 @@ func (n *ConditionalExpression) eval(c *ctx, mode flags) (r Value) {
 	case ConditionalExpressionCond: // LogicalOrExpression '?' ExpressionList ':' ConditionalExpression
 		switch val := n.LogicalOrExpression.eval(c, mode); {
 		case isNonzero(val):
+			if n.ExpressionList == nil {
+				n.val = convert(val, n.Type())
+				break
+			}
 			n.val = convert(n.ExpressionList.eval(c, mode), n.Type())
 		case isZero(val):
 			n.val = convert(n.ConditionalExpression.eval(c, mode), n.Type())

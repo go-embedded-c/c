@@ -805,14 +805,16 @@ func (g *fgen) aggAddr(e cc.ExpressionNode) error {
 		if x.Case == cc.ConditionalExpressionLOr {
 			break
 		}
-		if x.ExpressionList == nil {
-			return unsupported(x, "?: without a middle operand")
+		mid, release, err := g.elvis(x)
+		if err != nil {
+			return err
 		}
+		defer release()
 		if err := g.condition(x.LogicalOrExpression); err != nil {
 			return err
 		}
 		g.op(opIf, byte(wasm.I32))
-		if err := g.aggAddr(x.ExpressionList); err != nil {
+		if err := g.aggAddr(mid); err != nil {
 			return err
 		}
 		g.op(opElse)

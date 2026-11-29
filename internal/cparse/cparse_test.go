@@ -170,6 +170,18 @@ func FuzzSource(f *testing.F) {
 	f.Add([]byte("struct s { int a : 3; } x = { .a = 1 };\n#define M(a, ...) a ## __VA_ARGS__\nint y = M(1,2);"))
 	f.Add([]byte("#if 1 +\n#endif\n#include \"\"\n"))
 	f.Add([]byte("_Static_assert(sizeof(long) == 4, \"ilp32\");\nvoid g(void) { goto l; l: switch (1) { default: break; } }"))
+	// `x ?: y` and case ranges: a huge range, an empty one, overlaps, a
+	// missing bound, a chain of omitted operands.
+	for _, s := range []string{
+		"int f(unsigned long long x) { switch (x) { case 0 ... 0xffffffffffffffffULL: return 1; } return 0; }",
+		"int f(int x) { switch (x) { case 0 ... 0xffffffff: return 1; case 5 ... 3: return 2; case 1 ... 5: return 3; case 2: return 4; } return 0; }",
+		"int f(int x) { switch (x) { case 1 ... : return 1; case ... 3: return 2; case 1 ... 2 ... 3: return 3; } return 0; }",
+		"int f(int x, int y, long double z) { return x ?: y ?: (int)z ?: ; } int g(int x) { return x ? : x ?: 1; }",
+		"int f(void) { return ?: 1; } int g(int x) { return x ?: ; } int h(int x) { return (x ?: x) ?: (x ?: x); }",
+		"volatile int v; long double l; __int128 q; int f(int y) { return (v ?: y) + (int)(l ?: q ?: 1); }",
+	} {
+		f.Add([]byte(s))
+	}
 	f.Add([]byte(modeSource))
 	f.Add([]byte(packedSource))
 	f.Add([]byte(alignedSource))

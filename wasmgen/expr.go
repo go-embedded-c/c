@@ -123,6 +123,9 @@ func (g *fgen) rvalue(e cc.ExpressionNode) (scalar, error) {
 		return scalar{}, err
 	}
 	defer func() { g.depth-- }()
+	if p, ok := g.pinned(e); ok && !p.mem {
+		return g.pinnedScalar(p), nil
+	}
 	t := e.Type()
 	if isCx(t) {
 		// A complex value in a scalar context: its real part (cx.go).
@@ -208,16 +211,18 @@ func (g *fgen) rvalue(e cc.ExpressionNode) (scalar, error) {
 		if x.Case == cc.ConditionalExpressionLOr {
 			return g.rvalue(x.LogicalOrExpression)
 		}
-		if x.ExpressionList == nil {
-			return s, unsupported(x, "?: without a middle operand")
+		mid, release, err := g.elvis(x)
+		if err != nil {
+			return s, err
 		}
+		defer release()
 		// E1 ? E2 : E3 (C11 6.5.15): an if with a result, so that values
 		// already pushed by the enclosing expression stay below it.
 		if err := g.condition(x.LogicalOrExpression); err != nil {
 			return s, err
 		}
 		g.op(opIf, byte(s.vt))
-		for i, e := range []cc.ExpressionNode{x.ExpressionList, x.ConditionalExpression} {
+		for i, e := range []cc.ExpressionNode{mid, x.ConditionalExpression} {
 			if i == 1 {
 				g.op(opElse)
 			}
@@ -677,13 +682,20 @@ func (g *fgen) effect(e cc.ExpressionNode) error {
 			return nil
 		}
 	case *cc.ConditionalExpression:
-		if x.Case == cc.ConditionalExpressionCond && x.ExpressionList != nil {
+		if x.Case == cc.ConditionalExpressionCond {
+			mid, release, err := g.elvis(x)
+			if err != nil {
+				return err
+			}
+			defer release()
 			if err := g.condition(x.LogicalOrExpression); err != nil {
 				return err
 			}
 			g.op(opIf, voidBT)
-			if err := g.effect(x.ExpressionList); err != nil {
-				return err
+			if x.ExpressionList != nil {
+				if err := g.effect(mid); err != nil {
+					return err
+				}
 			}
 			g.op(opElse)
 			if err := g.effect(x.ConditionalExpression); err != nil {
