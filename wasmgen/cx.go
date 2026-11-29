@@ -30,15 +30,20 @@ import (
 //     and as a truth value it is true when either part is non-zero.
 
 // isCx reports whether t is a complex type the generator compiles: float
-// and double _Complex, and GNU's integer complex types of int, unsigned,
-// long and long long parts. long double _Complex and the char and short
-// integer ones are refused.
+// and double _Complex, and GNU's integer complex types of char, short,
+// unsigned short, int, unsigned, long and long long parts (a part narrower
+// than int is computed and wrapped at its own width, as clang does for
+// _Complex char + _Complex char, which stays a _Complex char; a real
+// operand is promoted first, so _Complex char + char is a _Complex int).
+// long double _Complex has its own file (ldcx.go); _Complex signed char and
+// _Complex unsigned char are refused by the front end.
 func isCx(t cc.Type) bool {
 	if t == nil {
 		return false
 	}
 	switch t.Kind() {
-	case cc.ComplexFloat, cc.ComplexDouble, cc.ComplexInt, cc.ComplexUInt, cc.ComplexLong, cc.ComplexLongLong:
+	case cc.ComplexFloat, cc.ComplexDouble, cc.ComplexInt, cc.ComplexUInt, cc.ComplexLong, cc.ComplexLongLong,
+		cc.ComplexChar, cc.ComplexShort, cc.ComplexUShort:
 		return true
 	}
 	return false
@@ -53,7 +58,7 @@ func cxElem(t cc.Type) scalar {
 		return scalar{vt: wasm.F64, bits: 64, signed: true, isFloat: true}
 	}
 	bits := int(t.Size()) * 4 // half the size, in bits
-	s := scalar{vt: wasm.I32, bits: bits, signed: t.Kind() != cc.ComplexUInt}
+	s := scalar{vt: wasm.I32, bits: bits, signed: t.Kind() != cc.ComplexUInt && t.Kind() != cc.ComplexUShort}
 	if bits == 64 {
 		s.vt = wasm.I64
 	}
@@ -78,6 +83,7 @@ func (g *fgen) cxNeg(l uint32, el scalar) {
 		g.zero(el)
 		g.getLocal(l)
 		g.op(opFor(opI32Sub, el))
+		g.normalize(el)
 	}
 	g.setLocal(l)
 }
@@ -403,6 +409,12 @@ func (g *fgen) cxCombine(t cc.Type, p cxParts, aReal bool, q cxParts, bReal bool
 			o = opI32DivU
 		}
 		g.op(opFor(o, el))
+		g.normalize(el)
+	}
+	// comb applies the integer operator after the two values on the stack.
+	comb := func(o byte) {
+		g.op(opFor(o, el))
+		g.normalize(el)
 	}
 	switch {
 	case op == opI32Add || op == opI32Sub:
@@ -447,28 +459,28 @@ func (g *fgen) cxCombine(t cc.Type, p cxParts, aReal bool, q cxParts, bReal bool
 		if op == opI32Mul {
 			part(p.re, q.re, opI32Mul)
 			part(p.im, q.im, opI32Mul)
-			g.op(opFor(opI32Sub, el))
+			comb(opI32Sub)
 			g.setLocal(re)
 			part(p.re, q.im, opI32Mul)
 			part(p.im, q.re, opI32Mul)
-			g.op(opFor(opI32Add, el))
+			comb(opI32Add)
 			g.setLocal(im)
 			break
 		}
 		den := g.local(el.vt)
 		part(q.re, q.re, opI32Mul)
 		part(q.im, q.im, opI32Mul)
-		g.op(opFor(opI32Add, el))
+		comb(opI32Add)
 		g.setLocal(den)
 		part(p.re, q.re, opI32Mul)
 		part(p.im, q.im, opI32Mul)
-		g.op(opFor(opI32Add, el))
+		comb(opI32Add)
 		g.setLocal(re)
 		part(re, den, opI32DivS)
 		g.setLocal(re)
 		part(p.im, q.re, opI32Mul)
 		part(p.re, q.im, opI32Mul)
-		g.op(opFor(opI32Sub, el))
+		comb(opI32Sub)
 		g.setLocal(im)
 		part(im, den, opI32DivS)
 		g.setLocal(im)

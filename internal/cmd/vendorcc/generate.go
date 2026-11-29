@@ -359,6 +359,19 @@ var patches = []filePatch{
 			"func usualArithmeticConversions(a, b Type) (r Type) {\n",
 	},
 	{
+		File: "type.go",
+		Why:  "the common type of a complex integer and a char or short operand panicked at equal sizes (_Complex short + short, _Complex unsigned short + _Complex short) or kept the narrow parts (_Complex char + char); clang (23.1.4, probed with _Generic) converts two complex operands to the one whose parts rank higher, the unsigned one at equal rank, without integer promotion, and a real integer operand is promoted first, then the usual arithmetic conversions apply to the complex one's parts: _Complex char + char is _Complex int, _Complex short + unsigned short is _Complex int",
+		Old:  "\t\tif a.Size() > b.Size() {\n\t\t\treturn a\n\t\t}\n\n\t\tif b.Size() > a.Size() {\n\t\t\treturn b\n\t\t}\n\n\t\tpanic(todo(\"\", a, b))\n",
+		New: "\t\tif IsComplexType(a) && IsComplexType(b) {\n" +
+			"\t\t\tra, rb := intConvRanks[correspondingRealKinds[a.Kind()]], intConvRanks[correspondingRealKinds[b.Kind()]]\n" +
+			"\t\t\tswitch {\n\t\t\tcase ra > rb:\n\t\t\t\treturn a\n\t\t\tcase rb > ra:\n\t\t\t\treturn b\n" +
+			"\t\t\tcase a.Kind() == ComplexUInt || a.Kind() == ComplexUShort:\n\t\t\t\treturn a\n\t\t\t}\n\n\t\t\treturn b\n\t\t}\n\n" +
+			"\t\tfor _, x := range []*Type{&a, &b} {\n" +
+			"\t\t\tif k := (*x).Kind(); complexKinds[k] {\n" +
+			"\t\t\t\t*x = (*x).(*PredefinedType).c.ast.kinds[correspondingRealKinds[k]]\n\t\t\t}\n\t\t}\n\n" +
+			"\t\treturn usualArithmeticConversions(a, b)\n",
+	},
+	{
 		File: "cc.go",
 		Why:  "the complex builtins were not declared, so __builtin_conj(z) was an implicit int function and its argument went unconverted; fmax and fmin were not declared either, so their result was an int and the arguments went unconverted",
 		Old:  "long double __builtin_fabsl(long double x);\n",

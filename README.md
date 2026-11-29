@@ -21,7 +21,7 @@ is checked against a reference, never against expectations written by hand.
 |---|---|---|
 | M0 oracle harness | `internal/oracle`, `cmd/coracle`, golden file, corpus runner, cc/v4 parse smoke test | **done** |
 | M1 front end | package `cell`: splitter, declaration/statement classification, hoisting, embedded headers, defines/uses with `Def`, prelude; go-notebook's C language is built on it (v0.2.1). The wasm32 `ABI` is not yet upstreamed. | **done** |
-| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex`, bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode` and `packed` attributes, clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, and `__label__` local label declarations (also inside statement expressions). 1681 gcc torture files run as under clang | **in progress** |
+| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode` and `packed` attributes, clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, and `__label__` local label declarations (also inside statement expressions). 1684 gcc torture files run as under clang | **in progress** |
 | M3 cell runtime | shared memory/table session, cell linker, WASI host, limits | planned |
 | M4 – M5 | notebook bridge, conformance and performance | planned |
 
@@ -513,8 +513,17 @@ calls compiler-rt's soft-float routines, as clang 23.1.4 emits them
     it is true when either part is non-zero.
 - `__real__`, `__imag__` (as values and as lvalues, `&__imag__ z`
   included), compound assignment, static and local initialisers work.
-- GNU's integer complex types with `int`, `unsigned`, `long` and `long long`
-  parts:
+- GNU's integer complex types with `char`, `short`, `unsigned short`, `int`,
+  `unsigned`, `long` and `long long` parts:
+  - a `_Complex char` is 2 bytes, aligned on 1, and a `_Complex short` 4 bytes,
+    aligned on 2; both are passed through a pointer and returned through
+    `sret`, as clang does on wasm32 (`byval` and `sret({i8,i8})`);
+  - two complex operands convert to the one whose parts rank higher (the
+    unsigned one at equal rank) and with no integer promotion, so
+    `_Complex char + _Complex char` is a `_Complex char` whose product wraps
+    at 8 bits; a real integer operand is promoted first, so
+    `_Complex char + char` and `_Complex short + unsigned short` are
+    `_Complex int` (all probed with clang's `_Generic`);
   - the product is the textbook formula;
   - the quotient is `((ac+bd)/(c²+d²), (bc−ad)/(c²+d²))`, with signed or
     unsigned division.
@@ -528,14 +537,17 @@ calls compiler-rt's soft-float routines, as clang 23.1.4 emits them
 - `__builtin_conj`, `conjf`, `conjl`, `creal`, `crealf`, `cimag` and
   `cimagf`. cc/v4 did not declare them, which made them implicit `int`
   functions; a vendorcc patch declares them.
-- Two typing defects of cc/v4 fixed by vendorcc patches:
+- Three typing defects of cc/v4 fixed by vendorcc patches (the third: the
+  common type of a narrow complex and an operand of the same size panicked,
+  `_Complex short + short`):
   - the usual arithmetic conversions lost the complex domain when the
     other operand's real type ranked higher (`long double` +
     `double _Complex` was `long double`, `double` + `float _Complex` was
     `double`, dropping the imaginary part; C11 6.3.1.8);
   - `2.0iL` was typed `_Complex long`, an integer complex type.
 - Refused:
-  - the `char` and `short` integer complex types;
+  - `_Complex signed char` and `_Complex unsigned char`, which the front end
+    (cc/v4) does not type;
   - `__builtin_creall` and `__builtin_cimagl`;
   - `*=` or `/=` of a scalar by a complex value, whose real part is not the
     scalar times the real part.
@@ -647,6 +659,10 @@ does for structures, is the fifth):
   misaligning a `long long` in the varargs buffer, on the side that is
   ours.
 - `TestCorpusGCCTorture` counts what happens to each torture file. On
+  2026-11-29, with the `char` and `short` integer complex types, 1684 files
+  ran the same as under clang, 3 gained and none lost (`20041124-1.c`,
+  `20041201-1.c`, `20050121-1.c`); the gap is 29 of the 1713 files clang
+  compiles (3 of them the known differences below);
   2026-11-28, with `__builtin_classify_type` and `fmax`/`fmin`, 1681 files
   ran the same as under clang, 5 gained and none lost (`20040709-1.c`,
   `20040709-2.c`, `ieee/cdivchkd.c`, `ieee/cdivchkf.c`, `ieee/cdivchkld.c`);

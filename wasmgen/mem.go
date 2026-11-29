@@ -142,7 +142,8 @@ func (m *module) staticValue(e cc.ExpressionNode, t cc.Type, seg *wasm.Segment, 
 			case el.vt == wasm.I64:
 				b = binary.LittleEndian.AppendUint64(nil, uint64(int64(part)))
 			default:
-				b = binary.LittleEndian.AppendUint32(nil, uint32(int32(part)))
+				// An i32 part of 8, 16 or 32 bits: its low bytes.
+				b = binary.LittleEndian.AppendUint32(nil, uint32(int64(part)))[:el.bits/8]
 			}
 			copy(seg.Init[off+int64(i*len(b)):], b)
 		}
