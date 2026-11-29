@@ -21,6 +21,103 @@ type filePatch struct {
 var patches = []filePatch{
 	{
 		File: "check.go",
+		Why:  "`__builtin_types_compatible_p` ignores the qualifiers of the types themselves but not of what a pointer points to: `char *` and `const char *` are not compatible (GCC manual, Other Builtins; builtin-types-compatible-p.c)",
+		Old:  "\t\t\tn.val = bool2int(args[0].Type().IsCompatible(args[1].Type()))\n",
+		New: "\t\t\tvar compat func(a, b Type) bool\n" +
+			"\t\t\tcompat = func(a, b Type) bool {\n" +
+			"\t\t\t\tif ea, ok := a.(*EnumType); ok {\n\t\t\t\t\tif eb, ok := b.(*EnumType); ok && ea != eb && ea.forward == nil && eb.forward == nil && ea.tag.SrcStr() == \"\" && eb.tag.SrcStr() == \"\" {\n\t\t\t\t\t\treturn false\n\t\t\t\t\t}\n\t\t\t\t}\n" +
+			"\t\t\t\tif !a.IsCompatible(b) {\n\t\t\t\t\treturn false\n\t\t\t\t}\n" +
+			"\t\t\t\tpa, ok := a.(*PointerType)\n\t\t\t\tpb, ok2 := b.(*PointerType)\n" +
+			"\t\t\t\tif !ok || !ok2 {\n\t\t\t\t\treturn true\n\t\t\t\t}\n" +
+			"\t\t\t\tea, eb := pa.Elem(), pb.Elem()\n" +
+			"\t\t\t\tif ea.Attributes().IsConst() != eb.Attributes().IsConst() || ea.Attributes().IsVolatile() != eb.Attributes().IsVolatile() {\n\t\t\t\t\treturn false\n\t\t\t\t}\n" +
+			"\t\t\t\treturn compat(ea, eb)\n\t\t\t}\n" +
+			"\t\t\ttypeOf := func(e ExpressionNode) Type {\n" +
+			"\t\t\t\tif p, ok := e.(*PostfixExpression); ok && p.Case == PostfixExpressionComplit && p.TypeName != nil && p.TypeName.Type() != nil {\n\t\t\t\t\treturn p.TypeName.Type()\n\t\t\t\t}\n" +
+			"\t\t\t\treturn e.Type()\n\t\t\t}\n" +
+			"\t\t\tn.val = bool2int(compat(typeOf(args[0]), typeOf(args[1])))\n",
+	},
+	{
+		File: "check.go",
+		Why:  "a type name dropped the const and volatile of its specifier-qualifier list, so `const char *` was `char *` in a compound literal, a cast or `__builtin_types_compatible_p`",
+		Old:  "\tvar dummy, isConst bool\n\tvar dummyInt int\n\tn.typ = n.AbstractDeclarator.check(c, n.SpecifierQualifierList.check(c, &dummy, &isConst, &dummy, &dummy, &dummyInt))\n",
+		New: "\tvar dummy, isConst, isVolatile bool\n\tvar dummyInt int\n\tbase := n.SpecifierQualifierList.check(c, &dummy, &isConst, &isVolatile, &dummy, &dummyInt)\n" +
+			"\tif (isConst || isVolatile) && base != nil && base != Invalid {\n" +
+			"\t\tvar a Attributes\n\t\tif x := base.Attributes(); x != nil {\n\t\t\ta = *x\n\t\t}\n" +
+			"\t\tattr := constAttr(volatileAttr(&a, isVolatile), isConst)\n" +
+			"\t\tvar err error\n\t\tif base, err = mergeAttr(base, attr); err != nil {\n\t\t\tc.errors.add(errorf(\"%v\", err))\n\t\t}\n\t}\n" +
+			"\tn.typ = n.AbstractDeclarator.check(c, base)\n",
+	},
+	{
+		File: "ast.go",
+		Why:  "`__builtin_constant_p` of a const object reads its initializer, as clang's front end does",
+		Old:  "\thasInitializer   bool\n",
+		New:  "\thasInitializer   bool\n\tinit             *Initializer\n",
+	},
+	{
+		File: "parser.go",
+		Why:  "the initializer of a declarator, for `__builtin_constant_p`",
+		Old:  "\t\tr.Token = p.shift(false)\n\t\tr.Initializer = p.initializer(nil)\n\t}\n\treturn r\n",
+		New:  "\t\tr.Token = p.shift(false)\n\t\tr.Initializer = p.initializer(nil)\n\t\td.init = r.Initializer\n\t}\n\treturn r\n",
+	},
+	{
+		File: "check.go",
+		Why:  "`__builtin_constant_p` folds what clang's front end evaluates at -O0 and cc/v4 does not: a const object with a constant initializer, a character of a string literal, the difference of two pointers into one object",
+		Old:  "\t\t\tn.val = bool2int(n.Pure() && args[0].Value() != Unknown)\n",
+		New:  "\t\t\tn.val = bool2int(n.Pure() && constantPFolds(args[0], 0))\n",
+	},
+	{
+		File: "check.go",
+		Why:  "the folding rules of `__builtin_constant_p` that cc/v4 does not have",
+		Old:  "func volatileAttr(attr *Attributes, isVolatile bool) *Attributes {\n",
+		New: "// constantPFolds reports whether clang folds e, at -O0 and in the front end,\n// to a constant: what cc/v4 folds, and a const non-volatile arithmetic object\n// whose initializer folds, a character of a string literal, the difference of\n// two pointers into the same object at constant offsets.\n" +
+			"func constantPFolds(e ExpressionNode, depth int) bool {\n" +
+			"\tif depth > 8 || e == nil {\n\t\treturn false\n\t}\n" +
+			"\tif e.Value() != Unknown {\n\t\treturn true\n\t}\n" +
+			"\tswitch x := e.(type) {\n" +
+			"\tcase *PrimaryExpression:\n" +
+			"\t\tif d, ok := x.ResolvedTo().(*Declarator); ok && d.init != nil && d.init.AssignmentExpression != nil && d.isConst && !d.isVolatile && IsArithmeticType(d.Type()) {\n" +
+			"\t\t\treturn constantPFolds(d.init.AssignmentExpression, depth+1)\n\t\t}\n" +
+			"\tcase *UnaryExpression:\n" +
+			"\t\tif x.Case == UnaryExpressionDeref {\n" +
+			"\t\t\tif p, ok := x.CastExpression.(*PrimaryExpression); ok {\n\t\t\t\t_, str := p.Value().(StringValue)\n\t\t\t\treturn str\n\t\t\t}\n\t\t}\n" +
+			"\tcase *AdditiveExpression:\n" +
+			"\t\tif x.Case == AdditiveExpressionSub {\n" +
+			"\t\t\tda, db := constantPObject(x.AdditiveExpression), constantPObject(x.MultiplicativeExpression)\n" +
+			"\t\t\tif da != nil && da == db {\n\t\t\t\treturn true\n\t\t\t}\n\t\t}\n" +
+			"\t\tif t := x.AdditiveExpression.Type(); t != nil && (t.Kind() == Ptr || t.Kind() == Array) && x.MultiplicativeExpression.Value() != Unknown {\n\t\t\tzero := false\n\t\t\tswitch v := x.MultiplicativeExpression.Value().(type) {\n\t\t\tcase Int64Value:\n\t\t\t\tzero = v == 0\n\t\t\tcase UInt64Value:\n\t\t\t\tzero = v == 0\n\t\t\t}\n\t\t\tif p, ok := x.AdditiveExpression.(*PrimaryExpression); ok && zero {\n\t\t\t\t_, str := p.Value().(StringValue)\n\t\t\t\treturn str\n\t\t\t}\n\t\t}\n" +
+			"\tcase *CastExpression:\n" +
+			"\t\tif x.Case == CastExpressionCast {\n\t\t\treturn constantPFolds(x.CastExpression, depth+1)\n\t\t}\n" +
+			"\tcase *PostfixExpression:\n" +
+			"\t\tif p, ok := x.PostfixExpression.(*PrimaryExpression); ok && x.Case == PostfixExpressionCall && p.Token.SrcStr() == \"__builtin_expect\" && x.ArgumentExpressionList != nil {\n\t\t\treturn constantPFolds(x.ArgumentExpressionList.AssignmentExpression, depth+1)\n\t\t}\n" +
+			"\t}\n\treturn false\n}\n\n" +
+			"// constantPObject returns the object a pointer expression &x, &x[constant],\n// an array x, or one of them plus or minus a constant points into.\n" +
+			"func constantPObject(e ExpressionNode) *Declarator {\n" +
+			"\tswitch x := e.(type) {\n" +
+			"\tcase *PrimaryExpression:\n" +
+			"\t\tif d, ok := x.ResolvedTo().(*Declarator); ok && d.Type() != nil && d.Type().Kind() == Array {\n\t\t\treturn d\n\t\t}\n" +
+			"\tcase *UnaryExpression:\n" +
+			"\t\tif x.Case == UnaryExpressionAddrof {\n\t\t\treturn constantPLvalue(x.CastExpression)\n\t\t}\n" +
+			"\tcase *AdditiveExpression:\n" +
+			"\t\tif (x.Case == AdditiveExpressionAdd || x.Case == AdditiveExpressionSub) && x.MultiplicativeExpression.Value() != Unknown {\n\t\t\treturn constantPObject(x.AdditiveExpression)\n\t\t}\n" +
+			"\t}\n\treturn nil\n}\n\n" +
+			"func constantPLvalue(e ExpressionNode) *Declarator {\n" +
+			"\tswitch x := e.(type) {\n" +
+			"\tcase *PrimaryExpression:\n" +
+			"\t\tif d, ok := x.ResolvedTo().(*Declarator); ok {\n\t\t\treturn d\n\t\t}\n" +
+			"\tcase *PostfixExpression:\n" +
+			"\t\tif x.Case == PostfixExpressionIndex && x.ExpressionList != nil && x.ExpressionList.Value() != Unknown {\n\t\t\treturn constantPObject(x.PostfixExpression)\n\t\t}\n" +
+			"\t}\n\treturn nil\n}\n\n" +
+			"func volatileAttr(attr *Attributes, isVolatile bool) *Attributes {\n",
+	},
+	{
+		File: "check.go",
+		Why:  "a debugging trace printed on stderr when the first argument of `__builtin_choose_expr` is not constant",
+		Old:  "\t\t\t\ttrc(\"%T(%[1]v)\", n.Value())\n\t\t\t\tc.errors.add(errorf(\"%v: expected an integer constant expression: (%s)\", args[0].Position(), NodeSource(args[0])))\n",
+		New:  "\t\t\t\tc.errors.add(errorf(\"%v: expected an integer constant expression: (%s)\", args[0].Position(), NodeSource(args[0])))\n",
+	},
+	{
+		File: "check.go",
 		Why:  "`__attribute__((alias))` without an argument list dereferenced a nil list (FuzzSource, go-embedded-c/c#70)",
 		Old:  "\t\t\t\"alias\":\n\n\t\t\te := n.ArgumentExpressionList.AssignmentExpression\n",
 		New: "\t\t\t\"alias\":\n\n\t\t\tif n.ArgumentExpressionList == nil {\n" +

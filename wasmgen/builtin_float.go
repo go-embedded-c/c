@@ -45,7 +45,7 @@ func ldBuiltinCall(x *cc.PostfixExpression) (string, []cc.ExpressionNode, bool) 
 		return "", nil, false
 	}
 	switch b {
-	case "fabsl", "copysignl", "infl", "huge_vall", "nanl", "fmaxl", "fminl":
+	case "fabsl", "copysignl", "infl", "huge_vall", "nanl", "fmaxl", "fminl", "creall", "cimagl":
 	default:
 		return "", nil, false
 	}
@@ -102,6 +102,25 @@ func (g *fgen) ldBuiltin(x *cc.PostfixExpression) (ok bool, err error) {
 		tmp := g.ldTemp()
 		g.ldStoreConst(tmp, lo, hi)
 		g.slotAddress(tmp)
+		return true, nil
+	case "creall", "cimagl":
+		// The real or imaginary part of the argument converted to long
+		// double _Complex: the address of that part.
+		if len(args) != 1 {
+			return true, unsupported(x, "__builtin_"+b+" with another number of arguments")
+		}
+		if t := args[0].Type(); t == nil || !cc.IsArithmeticType(t) {
+			return true, unsupported(x, "__builtin_"+b+" of a value that is not arithmetic")
+		}
+		p, _, err := g.ldcxParts(args[0])
+		if err != nil {
+			return true, err
+		}
+		if b == "cimagl" {
+			g.getLocal(p.im)
+		} else {
+			g.getLocal(p.re)
+		}
 		return true, nil
 	case "fabsl":
 		if len(args) != 1 {
