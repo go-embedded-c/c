@@ -656,6 +656,15 @@ W7 adds `goto`:
   variable aliased to a function or the reverse, another type, and an alias
   that is itself defined. The alias is not a symbol of the object, so
   another unit cannot link to it.
+- `__attribute__((aligned))` and `aligned()`, with no argument, ask for the
+  largest alignment useful on the target ([GCC manual, Common Variable
+  Attributes](https://gcc.gnu.org/onlinedocs/gcc/Common-Variable-Attributes.html#index-aligned-variable-attribute),
+  [Common Type Attributes](https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html#index-aligned-type-attribute)):
+  16 on wasm32 (`__BIGGEST_ALIGNMENT__`; clang 23.1.4 gives 16 for a
+  variable, a typedef, a structure and a member). Every attribute that takes
+  an argument (`aligned(,)`, `alias()`, `vector_size`, `visibility`, `mode`)
+  is now an error when the argument is missing, never a panic
+  (go-embedded-c/c#71, v0.8.0).
 
 The generator refuses anything else with an `*Unsupported` error that names
 the construct.

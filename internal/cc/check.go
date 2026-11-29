@@ -2802,6 +2802,8 @@ func (n *AttributeValue) check(c *ctx, attr *Attributes) {
 			attr.setWeak()
 		case "__always_inline__":
 			attr.setAlwaysInline()
+		case "__aligned__", "aligned":
+			c.checkAlignedDefault(n, attr)
 		case "__gnu_inline__":
 			attr.setGNUInline()
 		case "__packed__", "packed":
@@ -2830,6 +2832,11 @@ func (n *AttributeValue) check(c *ctx, attr *Attributes) {
 			}
 
 			e := n.ArgumentExpressionList.AssignmentExpression
+			if e == nil {
+				c.errors.add(errorf("%v: attribute alias expects a string literal", n.Position()))
+				break
+			}
+
 			if n.ArgumentExpressionList.ArgumentExpressionList != nil {
 				c.errors.add(errorf("%v: expected one expression", e.Position()))
 				break
@@ -2858,7 +2865,17 @@ func (n *AttributeValue) check(c *ctx, attr *Attributes) {
 			"__aligned__",
 			"aligned":
 
+			if n.ArgumentExpressionList == nil {
+				c.checkAlignedDefault(n, attr)
+				break
+			}
+
 			e := n.ArgumentExpressionList.AssignmentExpression
+			if e == nil {
+				c.errors.add(errorf("%v: attribute aligned expects an expression", n.Position()))
+				break
+			}
+
 			if n.ArgumentExpressionList.ArgumentExpressionList != nil {
 				c.errors.add(errorf("%v: expected one expression", e.Position()))
 				break
@@ -2884,6 +2901,11 @@ func (n *AttributeValue) check(c *ctx, attr *Attributes) {
 		case
 			"__vector_size__",
 			"vector_size":
+
+			if n.ArgumentExpressionList == nil || n.ArgumentExpressionList.AssignmentExpression == nil {
+				c.errors.add(errorf("%v: attribute vector_size expects one expression", n.Position()))
+				break
+			}
 
 			e := n.ArgumentExpressionList.AssignmentExpression
 			if n.ArgumentExpressionList.ArgumentExpressionList != nil {
@@ -2917,6 +2939,11 @@ func (n *AttributeValue) check(c *ctx, attr *Attributes) {
 		case
 			"__visibility__",
 			"visibility":
+
+			if n.ArgumentExpressionList == nil || n.ArgumentExpressionList.AssignmentExpression == nil {
+				c.errors.add(errorf("%v: attribute visibility expects a string literal", n.Position()))
+				break
+			}
 
 			e := n.ArgumentExpressionList.AssignmentExpression
 			if n.ArgumentExpressionList.ArgumentExpressionList != nil {

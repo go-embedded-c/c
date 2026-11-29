@@ -172,7 +172,15 @@ func FuzzSource(f *testing.F) {
 	f.Add([]byte("_Static_assert(sizeof(long) == 4, \"ilp32\");\nvoid g(void) { goto l; l: switch (1) { default: break; } }"))
 	f.Add([]byte(modeSource))
 	f.Add([]byte(packedSource))
+	f.Add([]byte(alignedSource))
 	f.Add([]byte(bitfieldSource))
+	// Attributes with an argument, written without one: `attr`, `attr()`,
+	// `attr(,)` (go-embedded-c/c#71).
+	for _, a := range []string{"aligned", "__aligned__", "vector_size", "__vector_size__", "visibility", "__visibility__", "alias", "__alias__", "mode", "__mode__", "packed", "weak", "section", "cleanup", "format", "deprecated"} {
+		for _, args := range []string{"", "()", "(,)", "(,,)", "(1,)"} {
+			f.Add([]byte("int x __attribute__((" + a + args + "));\nstruct s { int m __attribute__((" + a + args + ")); } __attribute__((" + a + args + "));\nint f(void) __attribute__((" + a + args + "));\n"))
+		}
+	}
 	// The alias attribute and its misuses: the target is untrusted text.
 	for _, s := range []string{
 		"int a[10]; extern int b[10] __attribute__ ((alias(\"a\")));",
@@ -246,6 +254,47 @@ var formerPanics = []struct{ src, msg, control string }{
 	// 46275076331, go-embedded-c/c#70): the list was nil.
 	{"extern int b __attribute__((alias()));", "attribute alias expects a string literal", "int a; extern int b __attribute__((alias(\"a\")));"},
 	{"extern int b __attribute__((__alias__()));", "attribute alias expects a string literal", "int a; extern int b __attribute__((__alias__(\"a\")));"},
+	// The other attributes with an argument, written without one
+	// (go-embedded-c/c#71): each is refused, as clang does.
+	{"extern int b __attribute__((alias(,)));", "", "int a; extern int b __attribute__((alias(\"a\")));"},
+	{"int x __attribute__((aligned(,)));", "", "int x __attribute__((aligned(8)));"},
+	{"int x __attribute__((__aligned__(,)));", "", "int x __attribute__((__aligned__(8)));"},
+	{"int x __attribute__((vector_size()));", "attribute vector_size expects one expression", "typedef int v __attribute__((vector_size(16)));"},
+	{"int x __attribute__((__vector_size__()));", "attribute vector_size expects one expression", "typedef int v __attribute__((__vector_size__(16)));"},
+	{"int x __attribute__((vector_size(,)));", "", "typedef int v __attribute__((vector_size(16)));"},
+	{"int x __attribute__((visibility()));", "attribute visibility expects a string literal", "int x __attribute__((visibility(\"default\")));"},
+	{"int x __attribute__((__visibility__()));", "attribute visibility expects a string literal", "int x __attribute__((__visibility__(\"default\")));"},
+	{"int x __attribute__((visibility(,)));", "", "int x __attribute__((visibility(\"default\")));"},
+	{"int x __attribute__((mode()));", "attribute mode expects one identifier", "typedef int w __attribute__((mode(word)));"},
+	{"int x __attribute__((mode(,)));", "", "typedef int w __attribute__((mode(word)));"},
+	{"int x __attribute__((aligned)) __attribute__((aligned(8)));", "multiple 'aligned' specifications", "int x __attribute__((aligned));"},
+	{"int x __attribute__((aligned())) __attribute__((aligned));", "multiple 'aligned' specifications", "int x __attribute__((aligned()));"},
+}
+
+// alignedSource: __attribute__((aligned)) and aligned() ask for the largest
+// alignment useful on the target, 16 on wasm32; clang 23.1.4 (wasm32-wasip1,
+// -std=gnu17 -fsyntax-only) holds every assertion, measured 2026-11-29.
+const alignedSource = `char c __attribute__((aligned));
+char c2 __attribute__((aligned()));
+char c3 __attribute__((__aligned__));
+struct s { char a; } __attribute__((aligned));
+struct s2 { char a; } __attribute__((aligned()));
+typedef int ti __attribute__((aligned));
+struct m { char a; char b __attribute__((aligned)); };
+struct n { char a; char b __attribute__((aligned())); };
+_Static_assert(__BIGGEST_ALIGNMENT__ == 16, "biggest");
+_Static_assert(__alignof__(c) == 16 && __alignof__(c2) == 16 && __alignof__(c3) == 16, "variable");
+_Static_assert(_Alignof(struct s) == 16 && sizeof(struct s) == 16 && _Alignof(struct s2) == 16, "struct");
+_Static_assert(_Alignof(ti) == 16, "typedef");
+_Static_assert(__builtin_offsetof(struct m, b) == 16 && _Alignof(struct m) == 16, "member");
+_Static_assert(__builtin_offsetof(struct n, b) == 16 && _Alignof(struct n) == 16, "member()");
+`
+
+// TestAlignedWithoutArgument: the argument-less forms of aligned.
+func TestAlignedWithoutArgument(t *testing.T) {
+	if err := front(t).Source("a.c", []byte(alignedSource), cparse.Check); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestEmptyVariadicArguments: `M()` for `M(A,...)` gives A and __VA_ARGS__
