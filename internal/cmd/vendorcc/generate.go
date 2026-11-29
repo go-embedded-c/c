@@ -26,6 +26,34 @@ var patches = []filePatch{
 		New: "\t\t\t\"alias\":\n\n\t\t\tif n.ArgumentExpressionList == nil {\n" +
 			"\t\t\t\tc.errors.add(errorf(\"%v: attribute alias expects a string literal\", n.Position()))\n" +
 			"\t\t\t\tbreak\n\t\t\t}\n\n" +
+			"\t\t\te := n.ArgumentExpressionList.AssignmentExpression\n" +
+			"\t\t\tif e == nil {\n\t\t\t\tc.errors.add(errorf(\"%v: attribute alias expects a string literal\", n.Position()))\n\t\t\t\tbreak\n\t\t\t}\n\n",
+	},
+	{
+		File: "check.go",
+		Why:  "`aligned` with no argument or `aligned()` is the largest alignment useful on the target (GCC manual, Common Variable Attributes, aligned); a list without an expression is an error (go-embedded-c/c#71)",
+		Old:  "\t\t\t\"aligned\":\n\n\t\t\te := n.ArgumentExpressionList.AssignmentExpression\n",
+		New: "\t\t\t\"aligned\":\n\n\t\t\tif n.ArgumentExpressionList == nil {\n" +
+			"\t\t\t\tc.checkAlignedDefault(n, attr)\n\t\t\t\tbreak\n\t\t\t}\n\n" +
+			"\t\t\te := n.ArgumentExpressionList.AssignmentExpression\n" +
+			"\t\t\tif e == nil {\n\t\t\t\tc.errors.add(errorf(\"%v: attribute aligned expects an expression\", n.Position()))\n\t\t\t\tbreak\n\t\t\t}\n\n",
+	},
+	{
+		File: "check.go",
+		Why:  "`vector_size` without an argument (go-embedded-c/c#71)",
+		Old:  "\t\t\t\"vector_size\":\n\n\t\t\te := n.ArgumentExpressionList.AssignmentExpression\n",
+		New: "\t\t\t\"vector_size\":\n\n\t\t\tif n.ArgumentExpressionList == nil || n.ArgumentExpressionList.AssignmentExpression == nil {\n" +
+			"\t\t\t\tc.errors.add(errorf(\"%v: attribute vector_size expects one expression\", n.Position()))\n" +
+			"\t\t\t\tbreak\n\t\t\t}\n\n" +
+			"\t\t\te := n.ArgumentExpressionList.AssignmentExpression\n",
+	},
+	{
+		File: "check.go",
+		Why:  "`visibility` without an argument (go-embedded-c/c#71)",
+		Old:  "\t\t\t\"visibility\":\n\n\t\t\te := n.ArgumentExpressionList.AssignmentExpression\n",
+		New: "\t\t\t\"visibility\":\n\n\t\t\tif n.ArgumentExpressionList == nil || n.ArgumentExpressionList.AssignmentExpression == nil {\n" +
+			"\t\t\t\tc.errors.add(errorf(\"%v: attribute visibility expects a string literal\", n.Position()))\n" +
+			"\t\t\t\tbreak\n\t\t\t}\n\n" +
 			"\t\t\te := n.ArgumentExpressionList.AssignmentExpression\n",
 	},
 	{
@@ -294,6 +322,12 @@ var patches = []filePatch{
 	},
 	{
 		File: "check.go",
+		Why:  "`aligned` written without parentheses (go-embedded-c/c#71)",
+		Old:  "\t\tcase \"__always_inline__\":\n\t\t\tattr.setAlwaysInline()\n",
+		New:  "\t\tcase \"__always_inline__\":\n\t\t\tattr.setAlwaysInline()\n\t\tcase \"__aligned__\", \"aligned\":\n\t\t\tc.checkAlignedDefault(n, attr)\n",
+	},
+	{
+		File: "check.go",
 		Why:  "taken by the definition of a struct or union, before the tag or after the closing brace",
 		Old:  "\t\tvar defAlign int\n\t\tif attr != nil {\n\t\t\tdefAlign = int(attr.Aligned())\n",
 		New:  "\t\tpacked := c.takePacked(attr)\n\t\tvar defAlign int\n\t\tif attr != nil {\n\t\t\tdefAlign = int(attr.Aligned())\n",
@@ -515,6 +549,27 @@ var patches = []filePatch{
 			"// universal-character-name\t\\\\u{hex-quad}",
 	},
 }
+
+// alignedGo is added to the package: the aligned attribute without an
+// argument (go-embedded-c/c#71).
+const alignedGo = `package cc
+
+// biggestAlignment is __BIGGEST_ALIGNMENT__ on wasm32, the largest alignment
+// useful on the target: what __attribute__((aligned)) asks for (GCC manual,
+// Common Variable Attributes, aligned; clang 23.1.4 wasm32-wasip1 measured
+// 16, go-embedded-c patch).
+const biggestAlignment = 16
+
+// checkAlignedDefault records __attribute__((aligned)), or aligned(), in attr.
+func (c *ctx) checkAlignedDefault(n *AttributeValue, attr *Attributes) {
+	if attr.Aligned() > 0 {
+		c.errors.add(errorf("%v: multiple 'aligned' specifications", n.Position()))
+		return
+	}
+
+	attr.setAligned(biggestAlignment)
+}
+`
 
 // vectorGo is added to the package: the typing of GNU vectors.
 const vectorGo = `package cc
@@ -1158,7 +1213,7 @@ func Generate(out, src string) error {
 	if err != nil {
 		return err
 	}
-	files := map[string]string{"budget.go": budgetGo, "mode.go": modeGo, "packed.go": packedGo, "bitfield.go": bitfieldGo, "vector.go": vectorGo}
+	files := map[string]string{"budget.go": budgetGo, "mode.go": modeGo, "packed.go": packedGo, "bitfield.go": bitfieldGo, "vector.go": vectorGo, "aligned.go": alignedGo}
 	for _, e := range entries {
 		n := e.Name()
 		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {

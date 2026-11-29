@@ -353,6 +353,13 @@ func FuzzCompile(f *testing.F) {
 	for _, s := range aliasPrograms {
 		f.Add([]byte(s))
 	}
+	// Attributes with an argument, written without one: `attr`, `attr()`,
+	// `attr(,)` (go-embedded-c/c#71).
+	for _, a := range []string{"aligned", "__aligned__", "vector_size", "visibility", "alias", "mode", "packed", "section"} {
+		for _, args := range []string{"", "()", "(,)", "(1,)"} {
+			f.Add([]byte("int x __attribute__((" + a + args + "));\nstruct s { char c; int m __attribute__((" + a + args + ")); } __attribute__((" + a + args + "));\nint main(void) { struct s v; return x + v.c; }\n"))
+		}
+	}
 	ctx := context.Background()
 	rt := wazero.NewRuntime(ctx)
 	defer rt.Close(ctx)
@@ -513,6 +520,8 @@ func TestAgainstClang(t *testing.T) {
 		"int f(void) { return 26; }\n#line 1 \"renamed.c\"\nint main(void) { return f(); }",
 		"void abort(void); long long a = -7; long long llabs(long long); int main(void) { return (int)llabs(a) + abs(-3) * 10; } long long llabs(long long b) { abort(); }",
 		"void f(void) __attribute__((aligned(256))); void f(void) {} void g(void) {} int x __attribute__((aligned(64))); long long ll;\nint main(void) { return __alignof__(f) + __alignof__(g) * 1000 + __alignof__(x) * 100000 + __alignof__(ll) * 10000000; }",
+		// aligned with no argument: the largest alignment, 16 on wasm32 (go-embedded-c/c#71)
+		"char pad; int x __attribute__((aligned)); char c; int y __attribute__((aligned())); struct s { char a; char b __attribute__((aligned)); } __attribute__((aligned)) v;\nint main(void) { return __alignof__(x) + __alignof__(y) * 100 + (int)sizeof(struct s) * 10000 + (int)((unsigned long)&x % 16) * 1000000 + (int)((unsigned long)&v % 16) * 10000000 + (int)((unsigned long)&y % 16) * 100000000; }",
 		// W4a: memory
 		"int g[4] = {1, 2, 3, 4}; int *gp = &g[2]; const char *s = \"hi\";\nstatic void set(int *p, int v) { *p = v; }\nint main(void) { int x = 5; int a[3]; set(&x, 7); a[1] = x + *gp; return a[1] + s[1] + g[3]; }",
 		"int sum(int *p, int n) { int s = 0; while (n--) s += *p++; return s; } int main(void) { int a[10], i; for (i = 0; i < 10; i++) a[i] = i * i; return sum(a, 10) + sum(a + 3, 4) * 1000; }",
