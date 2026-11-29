@@ -220,7 +220,7 @@ func (p *parser) checkTypeName(t *Token) (r bool) {
 		return false
 	}
 
-	if x, ok := p.scope.ident(*t).(*Declarator); ok {
+	if x, ok := p.scope.ident(*t).(*Declarator); ok && x != nil {
 		if x.isTypename {
 			t.Ch = rune(TYPENAME)
 			return true
@@ -3412,7 +3412,8 @@ func (p *parser) atomicTypeSpecifier() (r *AtomicTypeSpecifier) {
 func (p *parser) enumSpecifier() (r *EnumSpecifier) {
 	switch p.peek(1, false).Ch {
 	case eof:
-		p.cpp.eh("%v: unexpected EOF", p.toks[0].Position())
+		t := p.shift(false)
+		p.cpp.eh("%v: unexpected EOF after enum", t.Position())
 		return nil
 	case rune(IDENTIFIER):
 		switch p.peek(2, true).Ch {

@@ -96,6 +96,18 @@ var patches = []filePatch{
 	},
 	{
 		File: "parser.go",
+		Why:  "`enum` then the end of input: enumSpecifier returned without consuming `enum`, so declarationSpecifiers called it again forever, shifting nothing (go-embedded-c/c#68)",
+		Old:  "func (p *parser) enumSpecifier() (r *EnumSpecifier) {\n\tswitch p.peek(1, false).Ch {\n\tcase eof:\n\t\tp.cpp.eh(\"%v: unexpected EOF\", p.toks[0].Position())\n\t\treturn nil\n",
+		New:  "func (p *parser) enumSpecifier() (r *EnumSpecifier) {\n\tswitch p.peek(1, false).Ch {\n\tcase eof:\n\t\tt := p.shift(false)\n\t\tp.cpp.eh(\"%v: unexpected EOF after enum\", t.Position())\n\t\treturn nil\n",
+	},
+	{
+		File: "parser.go",
+		Why:  "a nil *Declarator in the scope (`0(d 0(d 0{d`, FuzzSource 2026-11-29) panicked checkTypeName: it is not a type name",
+		Old:  "\tif x, ok := p.scope.ident(*t).(*Declarator); ok {\n\t\tif x.isTypename {\n\t\t\tt.Ch = rune(TYPENAME)\n\t\t\treturn true",
+		New:  "\tif x, ok := p.scope.ident(*t).(*Declarator); ok && x != nil {\n\t\tif x.isTypename {\n\t\t\tt.Ch = rune(TYPENAME)\n\t\t\treturn true",
+	},
+	{
+		File: "parser.go",
 		Why:  "any other loop that shifts the end of input without progress: count those shifts",
 		Old:  "type parser struct {\n\tcpp        *cpp\n",
 		New:  "type parser struct {\n\tcpp        *cpp\n\teofShifts  int // shifts of the end of input (go-embedded-c patch)\n",
