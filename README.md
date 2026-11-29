@@ -21,7 +21,7 @@ is checked against a reference, never against expectations written by hand.
 |---|---|---|
 | M0 oracle harness | `internal/oracle`, `cmd/coracle`, golden file, corpus runner, cc/v4 parse smoke test | **done** |
 | M1 front end | package `cell`: splitter, declaration/statement classification, hoisting, embedded headers, defines/uses with `Def`, prelude; go-notebook's C language is built on it (v0.2.1). The wasm32 `ABI` is not yet upstreamed. | **done** |
-| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode`, `packed` and `alias` attributes (variables and functions defined in the unit), clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, `__label__` local label declarations (also inside statement expressions) and the static initialisation of a flexible array member (the outermost structure of an object of static storage duration, as clang accepts it; [GCC, Zero Length](https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html)). 1695 gcc torture files run as under clang | **in progress** |
+| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `?:` without a middle operand, case ranges, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode`, `packed` and `alias` attributes (variables and functions defined in the unit), clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, `__label__` local label declarations (also inside statement expressions) and the static initialisation of a flexible array member (the outermost structure of an object of static storage duration, as clang accepts it; [GCC, Zero Length](https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html)). 1697 gcc torture files run as under clang | **in progress** |
 | M3 cell runtime | shared memory/table session, cell linker, WASI host, limits | planned |
 | M4 – M5 | notebook bridge, conformance and performance | planned |
 
@@ -323,6 +323,31 @@ expression statement; when the last item is not an expression, they are
 - Jumping into a statement expression is not permitted (GCC manual). Jumping
   out of one with `break`, `continue` or `goto` is permitted by GCC and
   refused here, as are a label and a `goto` inside one.
+
+The conditional with an omitted middle operand, `x ?: y`
+([GCC, Conditionals](https://gcc.gnu.org/onlinedocs/gcc/Conditionals.html)),
+is `x ? x : y` with `x` evaluated once, volatile reads included.
+
+- `x` is evaluated into a local (a frame slot for `long double` and
+  `__int128`) that the condition and the middle position both read. The type
+  is that of `x ? x : y`. A constant `x` works in a static initialiser and
+  in `sizeof`.
+- A complex, vector or aggregate `x` is refused by name.
+
+Case ranges, `case lo ... hi:`
+([GCC, Case Ranges](https://gcc.gnu.org/onlinedocs/gcc/Case-Ranges.html)),
+compile to one unsigned compare, `(v - lo) <=u (hi - lo)`, whatever the width,
+so `case 0 ... 0xffffffffffffffffULL` costs the same as `case 1 ... 2`.
+
+- Both bounds are converted to the promoted type of the controlling
+  expression, as clang does: `case 0 ... 0xffffffff` on an `int` becomes
+  `0 ... -1`, which is empty.
+- An empty range (lo > hi) matches nothing and conflicts with nothing; clang
+  and GCC only warn.
+- A range that overlaps another case or range, or repeats a value, is an
+  error in clang and GCC alike, and a `*wasmgen.Invalid` here. It is found in
+  O(n log n) once per switch, so a switch of 20000 ranges compiles in bounded
+  time and memory.
 
 A cast to a union, GNU C's `(union U) e` (GCC manual, Cast to a Union
 Type), is a union whose member of `e`'s type holds `e`: a zeroed frame

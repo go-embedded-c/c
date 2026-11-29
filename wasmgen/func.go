@@ -44,6 +44,7 @@ type fgen struct {
 	locals  []wasm.ValType // after the parameters
 	vars    map[*cc.Declarator]uint32
 	depth   int
+	pins    map[cc.ExpressionNode]pin // the first operands of ?: being compiled (elvis.go)
 
 	breaks    []*block // innermost last
 	continues []*block
@@ -558,6 +559,7 @@ func (g *fgen) switchStatement(s *cc.SelectionStatement) error {
 	g.uleb(uint64(tmp))
 	exit := g.newBlock()
 	target := exit
+	var spans []caseSpan
 	for _, l := range s.LabeledStatements() {
 		if l.Case == cc.LabeledStatementLabel {
 			continue // a goto target inside the switch, not a case
@@ -568,18 +570,39 @@ func (g *fgen) switchStatement(s *cc.SelectionStatement) error {
 		case cc.LabeledStatementDefault:
 			target = b
 			continue
-		case cc.LabeledStatementCaseLabel:
-		default:
-			return unsupported(l, "case range")
 		}
+		// case V: and case LO ... HI: (GCC manual, Case Ranges), the values
+		// converted to the promoted type of the controlling expression, as
+		// clang does.
 		v, ok := intValue(l.ConstantExpression)
 		if !ok {
 			return unsupported(l, "non-constant case")
 		}
+		lo := convertConst(v, st)
+		hi := lo
+		if l.Case == cc.LabeledStatementRange {
+			// The front end refuses a bound that is not constant ("cannot
+			// evaluate constant expression"), so there is nothing to refuse.
+			v, _ = intValue(l.ConstantExpression2)
+			hi = convertConst(v, st)
+		}
+		if above(lo, hi, st) {
+			continue // an empty range matches nothing (GCC and clang warn)
+		}
+		spans = append(spans, caseSpan{lo, hi, l})
 		g.op(opLocalGet)
 		g.uleb(uint64(tmp))
-		g.constant(v, st)
 		eq := byte(opI32Eq)
+		if lo != hi {
+			// LO <= V <= HI as V - LO <= HI - LO, unsigned: no table, so
+			// 0 ... 0xffffffff costs the same as 1 ... 2.
+			g.constant(lo, st)
+			g.op(opFor(opI32Sub, st))
+			g.constant(int64(uint64(hi)-uint64(lo)), st)
+			eq = opI32LeU
+		} else {
+			g.constant(lo, st)
+		}
 		if st.vt == wasm.I64 {
 			eq += i64CompareDelta
 		}
@@ -587,6 +610,9 @@ func (g *fgen) switchStatement(s *cc.SelectionStatement) error {
 		next := g.newBlock()
 		g.branch(b, next)
 		g.cur = next
+	}
+	if err := overlapping(spans, st); err != nil {
+		return err
 	}
 	g.endJump(target)
 	g.dead()

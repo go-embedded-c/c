@@ -234,10 +234,10 @@ func (g *fgen) emitStructured(s *structurer, entry, exit *block) (out, []callSit
 func (s *structurer) emit(b ...byte) { s.out.code = append(s.out.code, b...) }
 
 func push(ctx []frame, f frame) []frame {
-	r := make([]frame, len(ctx)+1)
-	copy(r, ctx)
-	r[len(ctx)] = f
-	return r
+	// The contexts nest strictly: a pushed context is dead when its call
+	// returns, so the siblings may share the backing array. Copying here
+	// made a switch of n cases cost O(n^2) memory.
+	return append(ctx, f)
 }
 
 // doTree emits x and the nodes it dominates (Ramsey, lines 1-7).

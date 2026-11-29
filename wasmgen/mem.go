@@ -805,9 +805,9 @@ func (g *fgen) aggAddr(e cc.ExpressionNode) error {
 		if x.Case == cc.ConditionalExpressionLOr {
 			break
 		}
-		if x.ExpressionList == nil {
-			return unsupported(x, "?: without a middle operand")
-		}
+		// A structure or union result has a middle operand: x of `x ?: y`
+		// must be scalar (the front end refuses a condition that is not), so
+		// the two arms could not have one type.
 		if err := g.condition(x.LogicalOrExpression); err != nil {
 			return err
 		}

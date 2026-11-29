@@ -38,6 +38,18 @@ var patches = []filePatch{
 			"\t\t\tn.val = bool2int(compat(typeOf(args[0]), typeOf(args[1])))\n",
 	},
 	{
+		File: "value.go",
+		Why:  "`x ?: y` with a constant non-zero x is x converted to the type of the conditional, not the value of the omitted middle operand, which is nil (GCC manual, Conditionals)",
+		Old:  "\t\tcase isNonzero(val):\n\t\t\tn.val = convert(n.ExpressionList.eval(c, mode), n.Type())\n",
+		New:  "\t\tcase isNonzero(val):\n\t\t\tif n.ExpressionList == nil {\n\t\t\t\tn.val = convert(val, n.Type())\n\t\t\t\tbreak\n\t\t\t}\n\t\t\tn.val = convert(n.ExpressionList.eval(c, mode), n.Type())\n",
+	},
+	{
+		File: "check.go",
+		Why:  "`x ?: y` with a constant non-zero x asked the omitted middle operand, a nil interface, whether it is pure",
+		Old:  "\t\t\tn.setPure(n.LogicalOrExpression.Pure() && n.ExpressionList.Pure())\n",
+		New:  "\t\t\tn.setPure(n.LogicalOrExpression.Pure() && (n.ExpressionList == nil || n.ExpressionList.Pure()))\n",
+	},
+	{
 		File: "check.go",
 		Why:  "a type name dropped the const and volatile of its specifier-qualifier list, so `const char *` was `char *` in a compound literal, a cast or `__builtin_types_compatible_p`",
 		Old:  "\tvar dummy, isConst bool\n\tvar dummyInt int\n\tn.typ = n.AbstractDeclarator.check(c, n.SpecifierQualifierList.check(c, &dummy, &isConst, &dummy, &dummy, &dummyInt))\n",
