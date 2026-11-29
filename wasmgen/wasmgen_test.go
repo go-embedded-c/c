@@ -196,6 +196,8 @@ func TestUnsupported(t *testing.T) {
 		{"int main(void) { return __builtin_classify_type(); }", "__builtin_classify_type with 0 arguments"},
 		{"int main(void) { return (int)__builtin_nanl(\"0x1g\"); }", "__builtin_nanl of a string clang does not read as a number"},
 		{"typedef float v4 __attribute__((vector_size(16))); v4 f(v4 a) { return a + 1.0L; } int main(void) { return 0; }", "vector operand of type long double"},
+		{"typedef int v4 __attribute__((vector_size(16))); v4 g; v4 h[1] = { g }; int main(void) { return 0; }", "non-constant initializer"},
+		{"typedef int v4 __attribute__((vector_size(16))); int k; v4 h[1] = { (v4){ k } }; int main(void) { return 0; }", "non-constant initializer"},
 		{"void f(int n) { struct S { int i[n]; int k; } s; } int main(void) { f(1); return 0; }", "local of type struct S {i array of int; k int}"},
 		{"int f(int n, void *p) { struct S { int i[n]; int k; } *s = p; return s->k; } int main(void) { return 0; }", "local of type pointer to struct S"},
 		{"int g(int n) { __builtin_va_start(n, n); return 0; } int main(void) { return g(1); }", "va_start outside a variadic function"},
@@ -570,6 +572,7 @@ func TestAgainstClang(t *testing.T) {
 		narrowComplexProgram,
 		ldComplexProgram,
 		vectorProgram,
+		vectorInitProgram,
 		aggValueProgram,
 		int128Program,
 		vlaProgram,
@@ -1138,6 +1141,91 @@ int main(void) {
 	{ v4hs a = {1, -2, 3}, b = (v4hs){4} * a + ghs; printf("spec %d %d %d %d %zu\n", b[0], b[1], b[2], b[3], sizeof b); }
 	printf("%d %d %zu %zu\n", (gi + j)[1], (gi == gi)[3], sizeof(v8qi), _Alignof(v2df));
 	printf("%llx %llx %d\n", (unsigned long long)q, (long long)(v2si){5, 0x3ff00000}, (int)(v4qi){1, 2, 3, 4});
+	return 0;
+}
+`
+
+// vectorInitProgram: braced vector initialisers as a compound literal, as a
+// leaf of an array, of a structure, local, static and global (gcc torture
+// pr53645.c and pr53645-2.c): a partial list (the rest is zero), elements
+// converted to the element type (a double to an int, a negative to an
+// unsigned, a character), lanes that are computed, an address of a compound
+// literal, and the lanewise / and % on a compound literal, in unsigned and
+// signed elements of 32 and 16 bits.
+const vectorInitProgram = `#include <stdio.h>
+typedef unsigned int UV __attribute__((vector_size(16)));
+typedef int SV __attribute__((vector_size(16)));
+typedef unsigned short HV __attribute__((vector_size(16)));
+typedef short GV __attribute__((vector_size(16)));
+typedef float FV __attribute__((vector_size(16)));
+typedef long long DV __attribute__((vector_size(16)));
+static UV u[] = { ((UV){ 73U, 65531U, 0U, 174U }), ((UV){ 1U, 8173U, ~0U, ~0U - 63 }), (UV){ 7 }, (UV){ } };
+static SV s[] = { ((SV){ 73, -9123, 32761, 8191 }), ((SV){ 9903, -1, -7323, 0 }), (SV){ -2.9, 'a', -1U, 3LL } };
+static HV h[2] = { (HV){ 65535U, 65536, -1, 1.5, 9 }, (HV){ 1 } };
+static GV g = (GV){ 40000, -40000, 3, 4, 5, 6, 7, 8 };
+static FV f[] = { (FV){ 1, 2.5, -3 }, (FV){ 1e10 } };
+static DV d = (DV){ -1, 1LL << 40 };
+static UV *gp = &(UV){ 5, 6, 7, 8 };
+struct W { char c; UV v; SV w[2]; };
+static struct W w = { 1, (UV){ 1, 2, 3, 4 }, { (SV){ -1, -2 }, (SV){ 3 } } };
+static void pu(const char *n, UV v) { printf("%s %u %u %u %u\n", n, v[0], v[1], v[2], v[3]); }
+static void ps(const char *n, SV v) { printf("%s %d %d %d %d\n", n, v[0], v[1], v[2], v[3]); }
+static void ph(const char *n, HV v) { int i; printf("%s", n); for (i = 0; i < 8; i++) printf(" %u", v[i]); printf("\n"); }
+static void pg(const char *n, GV v) { int i; printf("%s", n); for (i = 0; i < 8; i++) printf(" %d", v[i]); printf("\n"); }
+static void pf(const char *n, FV v) { printf("%s %a %a %a %a\n", n, v[0], v[1], v[2], v[3]); }
+#define TEST(a, b, c, e) \
+static void uq##a##b##c##e(UV *x, UV *y) { *x = *y / ((UV){ a, b, c, e }); } \
+static void ur##a##b##c##e(UV *x, UV *y) { *x = *y % ((UV){ a, b, c, e }); } \
+static void sq##a##b##c##e(SV *x, SV *y) { *x = *y / ((SV){ a, b, c, e }); } \
+static void sr##a##b##c##e(SV *x, SV *y) { *x = *y % ((SV){ a, b, c, e }); }
+TEST(4, 4, 4, 4) TEST(1, 4, 2, 8) TEST(3, 3, 3, 3) TEST(6, 5, 6, 5) TEST(14, 14, 14, 6) TEST(7, 7, 7, 7)
+#define HTEST(a, b, c, e, f, g, i, j) \
+static void huq##a##b(HV *x, HV *y) { *x = *y / ((HV){ a, b, c, e, f, g, i, j }); } \
+static void hur##a##b(HV *x, HV *y) { *x = *y % ((HV){ a, b, c, e, f, g, i, j }); } \
+static void gsq##a##b(GV *x, GV *y) { *x = *y / ((GV){ a, b, c, e, f, g, i, j }); } \
+static void gsr##a##b(GV *x, GV *y) { *x = *y % ((GV){ a, b, c, e, f, g, i, j }); }
+HTEST(4, 4, 4, 4, 4, 4, 4, 4) HTEST(1, 4, 2, 8, 16, 64, 32, 128) HTEST(6, 5, 6, 5, 6, 5, 6, 5)
+static UV mk(unsigned a, unsigned b) { return (UV){ a, b, a + b, a * b }; }
+int main(void) {
+	UV r;
+	SV t;
+	HV hr;
+	GV gr;
+	int i, x = 7, y = -3;
+	unsigned a = 9, b = 4;
+	UV la[3] = { (UV){ a, b }, mk(a, b), (UV){ x, y } };
+	struct W lw = { 2, (UV){ a }, { (SV){ y }, (SV){ x, y, x, y } } };
+	UV *lp = &(UV){ a, b, 2, 1 };
+	for (i = 0; i < 4; i++) pu("u", u[i]);
+	for (i = 0; i < 3; i++) ps("s", s[i]);
+	ph("h0", h[0]); ph("h1", h[1]); pg("g", g); pf("f0", f[0]); pf("f1", f[1]);
+	printf("d %lld %lld\n", d[0], d[1]);
+	pu("gp", *gp); pu("w.v", w.v); ps("w0", w.w[0]); ps("w1", w.w[1]); printf("%d\n", w.c);
+	for (i = 0; i < 3; i++) pu("la", la[i]);
+	pu("lw", lw.v); ps("lw0", lw.w[0]); ps("lw1", lw.w[1]); pu("lp", *lp);
+	pu("tern", x ? (UV){ 1, 2, 3, 4 } : (UV){ 5 });
+	pu("sum", (UV){ 1, 2, 3, 4 } + (UV){ 10, 20 });
+	pf("cvt", (FV){ x, y, 0.5, 1U << 31 });
+	for (i = 0; i < 2; i++) {
+		uq4444(&r, u + i); pu("uq4444", r); ur4444(&r, u + i); pu("ur4444", r);
+		uq1428(&r, u + i); pu("uq1428", r); ur1428(&r, u + i); pu("ur1428", r);
+		uq3333(&r, u + i); pu("uq3333", r); ur3333(&r, u + i); pu("ur3333", r);
+		uq6565(&r, u + i); pu("uq6565", r); ur6565(&r, u + i); pu("ur6565", r);
+		uq1414146(&r, u + i); pu("uq1414146", r); ur1414146(&r, u + i); pu("ur1414146", r);
+		uq7777(&r, u + i); pu("uq7777", r); ur7777(&r, u + i); pu("ur7777", r);
+		sq4444(&t, s + i); ps("sq4444", t); sr4444(&t, s + i); ps("sr4444", t);
+		sq1428(&t, s + i); ps("sq1428", t); sr1428(&t, s + i); ps("sr1428", t);
+		sq3333(&t, s + i); ps("sq3333", t); sr3333(&t, s + i); ps("sr3333", t);
+		sq6565(&t, s + i); ps("sq6565", t); sr6565(&t, s + i); ps("sr6565", t);
+		sq1414146(&t, s + i); ps("sq1414146", t); sr1414146(&t, s + i); ps("sr1414146", t);
+		sq7777(&t, s + i); ps("sq7777", t); sr7777(&t, s + i); ps("sr7777", t);
+	}
+	huq44(&hr, h); ph("huq44", hr); hur44(&hr, h); ph("hur44", hr);
+	huq14(&hr, h + 1); ph("huq14", hr); hur14(&hr, h); ph("hur14", hr);
+	huq65(&hr, h); ph("huq65", hr); hur65(&hr, h + 1); ph("hur65", hr);
+	gsq44(&gr, &g); pg("gsq44", gr); gsr44(&gr, &g); pg("gsr44", gr);
+	gsq14(&gr, &g); pg("gsq14", gr); gsr14(&gr, &g); pg("gsr14", gr);
+	gsq65(&gr, &g); pg("gsq65", gr); gsr65(&gr, &g); pg("gsr65", gr);
 	return 0;
 }
 `

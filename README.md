@@ -21,7 +21,7 @@ is checked against a reference, never against expectations written by hand.
 |---|---|---|
 | M0 oracle harness | `internal/oracle`, `cmd/coracle`, golden file, corpus runner, cc/v4 parse smoke test | **done** |
 | M1 front end | package `cell`: splitter, declaration/statement classification, hoisting, embedded headers, defines/uses with `Def`, prelude; go-notebook's C language is built on it (v0.2.1). The wasm32 `ABI` is not yet upstreamed. | **done** |
-| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode` and `packed` attributes, clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, and `__label__` local label declarations (also inside statement expressions). 1684 gcc torture files run as under clang | **in progress** |
+| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode` and `packed` attributes, clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, and `__label__` local label declarations (also inside statement expressions). 1686 gcc torture files run as under clang | **in progress** |
 | M3 cell runtime | shared memory/table session, cell linker, WASI host, limits | planned |
 | M4 – M5 | notebook bridge, conformance and performance | planned |
 
@@ -585,6 +585,13 @@ Extensions):
   initialisers of a vector were counted in bytes. Another patch applies a
   `mode` attribute on a vector to its element, which the `mode` patch had
   refused.
+- A vector initialiser is a braced list of its elements, each converted to
+  the element type, the unlisted ones zero: in a local, a static, as a
+  compound literal, and as a leaf of an array or a structure. A static leaf
+  of vector type must be such a compound literal of the same size; its list
+  is laid out as an object of its own and copied (gcc torture `pr53645.c`
+  and `pr53645-2.c`, whose `/` and `%` by a compound literal also run lane
+  by lane). Anything else is refused as a non-constant initializer.
 - Refused: a `long double` operand, a cast between sizes, and
   `__builtin_shuffle`.
 
@@ -659,10 +666,12 @@ does for structures, is the fifth):
   misaligning a `long long` in the varargs buffer, on the side that is
   ours.
 - `TestCorpusGCCTorture` counts what happens to each torture file. On
-  2026-11-29, with the `char` and `short` integer complex types, 1684 files
-  ran the same as under clang, 3 gained and none lost (`20041124-1.c`,
-  `20041201-1.c`, `20050121-1.c`); the gap is 29 of the 1713 files clang
-  compiles (3 of them the known differences below);
+  2026-11-29, with vector compound literals as initializers, 1686 files ran
+  the same as under clang, 2 gained and none lost (`pr53645.c`,
+  `pr53645-2.c`); the gap is 24 of the 1713 files clang compiles, and the
+  3 known differences below are listed apart (before, the gap line was 29
+  and counted them); 1684 with the `char` and `short` integer complex types,
+  3 gained and none lost (`20041124-1.c`, `20041201-1.c`, `20050121-1.c`);
   2026-11-28, with `__builtin_classify_type` and `fmax`/`fmin`, 1681 files
   ran the same as under clang, 5 gained and none lost (`20040709-1.c`,
   `20040709-2.c`, `ieee/cdivchkd.c`, `ieee/cdivchkf.c`, `ieee/cdivchkld.c`);
@@ -728,7 +737,9 @@ does for structures, is the fifth):
     parameters: 44; with variadic structures of one `char` or `short`: 41; with wide string
     array initialisers: 39; measured 2026-11-23, with `__label__` local label
     declarations: 37; measured 2026-11-28, with `__builtin_classify_type`
-    and `fmax`/`fmin`: 32.
+    and `fmax`/`fmin`: 32; measured 2026-11-29, with the `char` and `short`
+    complex types: 29; with vector compound literals: 24, the three known
+    differences no longer counted (27 counting them).
   - No other file differs. There are three known differences:
     - `shiftdi-2.c` comes from the oracle compiling with `-std=gnu89`,
       where a large decimal constant has another type (#20);
