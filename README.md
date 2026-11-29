@@ -21,7 +21,7 @@ is checked against a reference, never against expectations written by hand.
 |---|---|---|
 | M0 oracle harness | `internal/oracle`, `cmd/coracle`, golden file, corpus runner, cc/v4 parse smoke test | **done** |
 | M1 front end | package `cell`: splitter, declaration/statement classification, hoisting, embedded headers, defines/uses with `Def`, prelude; go-notebook's C language is built on it (v0.2.1). The wasm32 `ABI` is not yet upstreamed. | **done** |
-| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode` and `packed` attributes, clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, and `__label__` local label declarations (also inside statement expressions). 1686 gcc torture files run as under clang | **in progress** |
+| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode`, `packed` and `alias` attributes (variables and functions defined in the unit), clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, and `__label__` local label declarations (also inside statement expressions). 1688 gcc torture files run as under clang | **in progress** |
 | M3 cell runtime | shared memory/table session, cell linker, WASI host, limits | planned |
 | M4 – M5 | notebook bridge, conformance and performance | planned |
 
@@ -647,6 +647,16 @@ W7 adds `goto`:
   forms listed above. cc/v4 folds such a size, which C computes at run
   time, into a constant.
 
+- `__attribute__((alias("target")))` on a variable or a function
+  ([GCC manual, Common Variable Attributes](https://gcc.gnu.org/onlinedocs/gcc/Common-Variable-Attributes.html#index-alias-variable-attribute),
+  [Common Function Attributes](https://gcc.gnu.org/onlinedocs/gcc/Common-Function-Attributes.html#index-alias-function-attribute)):
+  the alias is the same storage as its target, and a use of it is compiled
+  as a use of the target. Refused by name: a target that is not defined in
+  the unit, an alias of itself or of another alias (a chain or a cycle), a
+  variable aliased to a function or the reverse, another type, and an alias
+  that is itself defined. The alias is not a symbol of the object, so
+  another unit cannot link to it.
+
 The generator refuses anything else with an `*Unsupported` error that names
 the construct.
 
@@ -666,7 +676,10 @@ does for structures, is the fifth):
   misaligning a `long long` in the varargs buffer, on the side that is
   ours.
 - `TestCorpusGCCTorture` counts what happens to each torture file. On
-  2026-11-29, with vector compound literals as initializers, 1686 files ran
+  2026-11-29, with the `alias` attribute, 1688 files ran the same as under
+  clang, 2 gained and none lost (`alias-2.c`, `alias-3.c`; the gap is 22 of
+  the 1713 files clang compiles; `alias-4.c` still waits on `main (int argc)`);
+  the same day, with vector compound literals as initializers, 1686 files ran
   the same as under clang, 2 gained and none lost (`pr53645.c`,
   `pr53645-2.c`); the gap is 24 of the 1713 files clang compiles, and the
   3 known differences below are listed apart (before, the gap line was 29

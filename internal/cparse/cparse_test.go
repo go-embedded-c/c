@@ -173,6 +173,16 @@ func FuzzSource(f *testing.F) {
 	f.Add([]byte(modeSource))
 	f.Add([]byte(packedSource))
 	f.Add([]byte(bitfieldSource))
+	// The alias attribute and its misuses: the target is untrusted text.
+	for _, s := range []string{
+		"int a[10]; extern int b[10] __attribute__ ((alias(\"a\")));",
+		"extern int b __attribute__ ((alias(\"b\")));",
+		"extern int b __attribute__ ((alias(\"c\"))); extern int c __attribute__ ((alias(\"b\")));",
+		"int a; int f(void) __attribute__ ((alias(\"a\"))); extern long b __attribute__ ((__alias__(\"a\", \"a\")));",
+		"extern int b __attribute__ ((alias(1))); extern int c __attribute__ ((alias));",
+	} {
+		f.Add([]byte(s))
+	}
 	f.Fuzz(func(t *testing.T, src []byte) {
 		if len(src) > 4096 {
 			return

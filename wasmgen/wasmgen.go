@@ -56,6 +56,10 @@ type module struct {
 	// Function symbols by name. A defined function has its position in
 	// o.Funcs; an undefined one its position in o.Imports.
 	funcs map[string]*funcSym
+	// The alias declarations by name, and the file-scope definitions by
+	// name (alias.go).
+	aliases map[string]aliasDecl
+	defs    map[string]*cc.Declarator
 	// Data symbols by name (file scope objects).
 	data map[string]*dataSym
 	// Static locals by declarator, and the names their symbols took.
@@ -221,6 +225,8 @@ func CompileLimits(ast *cc.AST, file string, lim Limits) (obj []byte, err error)
 		}
 		switch ed.Case {
 		case cc.ExternalDeclarationFuncDef:
+			m.noteAlias(ed.FunctionDefinition.Declarator)
+			m.noteDefinition(ed.FunctionDefinition.Declarator)
 			if err := m.declareFunction(ed.FunctionDefinition); err != nil {
 				return nil, err
 			}
@@ -232,6 +238,9 @@ func CompileLimits(ast *cc.AST, file string, lim Limits) (obj []byte, err error)
 		default:
 			return nil, unsupported(ed, "file-scope "+ed.Case.String())
 		}
+	}
+	if err := m.checkAliases(); err != nil {
+		return nil, err
 	}
 	for _, fd := range defs {
 		if err := m.function(fd); err != nil {
@@ -319,6 +328,13 @@ func (m *module) declareFunction(fd *cc.FunctionDefinition) error {
 // callee returns the symbol for a call of name, declared by d, importing
 // it when it is not defined in this unit.
 func (m *module) callee(n cc.Node, name string, d *cc.Declarator) (*funcSym, error) {
+	t, err := m.aliasTarget(name)
+	if err != nil {
+		return nil, err
+	}
+	if t != nil {
+		name, d = t.Name(), t // an alias of a function is a call of the target
+	}
 	if f := m.funcs[name]; f != nil {
 		return f, nil
 	}
@@ -351,6 +367,7 @@ func (m *module) declaration(decl *cc.Declaration) error {
 	for il := decl.InitDeclaratorList; il != nil; il = il.InitDeclaratorList {
 		id := il.InitDeclarator
 		d := id.Declarator
+		m.noteAlias(d)
 		switch {
 		case d.IsTypename():
 			continue
@@ -359,6 +376,7 @@ func (m *module) declaration(decl *cc.Declaration) error {
 		case d.IsExtern() && id.Case != cc.InitDeclaratorInit:
 			continue // defined elsewhere; referenced lazily
 		}
+		m.noteDefinition(d)
 		if err := m.object(d, id); err != nil {
 			return err
 		}
@@ -527,6 +545,13 @@ func (m *module) initSegment(idx int, in *cc.Initializer) error {
 // global returns the data symbol of the file-scope object declared by d,
 // an undefined symbol when it is defined elsewhere.
 func (m *module) global(n cc.Node, d *cc.Declarator) (*dataSym, error) {
+	t, err := m.aliasTarget(d.Name())
+	if err != nil {
+		return nil, err
+	}
+	if t != nil {
+		d = t // the alias is the same storage as its target
+	}
 	if ds := m.data[d.Name()]; ds != nil {
 		return ds, nil
 	}

@@ -347,6 +347,12 @@ func FuzzCompile(f *testing.F) {
 	for _, s := range compileSeeds {
 		f.Add([]byte(s))
 	}
+	for _, r := range aliasRefusals {
+		f.Add([]byte(r.src))
+	}
+	for _, s := range aliasPrograms {
+		f.Add([]byte(s))
+	}
 	ctx := context.Background()
 	rt := wazero.NewRuntime(ctx)
 	defer rt.Close(ctx)
