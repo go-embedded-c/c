@@ -61,6 +61,7 @@ jobs:
   fuzz:
     name: fuzz (${{ matrix.target }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -76,7 +77,18 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: 1.27.4
-      - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 90s ${{ matrix.pkg }}
+      # 90 s of fuzzing; -timeout and timeout-minutes make a hang fail in
+      # minutes with a log, not at GitHub's job limit with none (run
+      # 46266021857 ran 46 minutes). Each target also bounds one input
+      # (internal/fuzzdeadline), so a slow input is a saved crasher.
+      - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 90s -timeout 8m ${{ matrix.pkg }}
+      - name: Keep the crashers
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashers-${{ matrix.target }}
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore
 
   # The live oracle: clang 23.1.4 compiling to wasm32-wasip1 against wasi-libc,
   # run under wazero. Every skipped-without-toolchain test runs here, with
