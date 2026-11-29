@@ -805,16 +805,14 @@ func (g *fgen) aggAddr(e cc.ExpressionNode) error {
 		if x.Case == cc.ConditionalExpressionLOr {
 			break
 		}
-		mid, release, err := g.elvis(x)
-		if err != nil {
-			return err
-		}
-		defer release()
+		// A structure or union result has a middle operand: x of `x ?: y`
+		// must be scalar (the front end refuses a condition that is not), so
+		// the two arms could not have one type.
 		if err := g.condition(x.LogicalOrExpression); err != nil {
 			return err
 		}
 		g.op(opIf, byte(wasm.I32))
-		if err := g.aggAddr(mid); err != nil {
+		if err := g.aggAddr(x.ExpressionList); err != nil {
 			return err
 		}
 		g.op(opElse)

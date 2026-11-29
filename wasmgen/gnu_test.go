@@ -234,6 +234,13 @@ var gnuRefused = []struct{ src, what string }{
 	// x itself is refused: the refusal of x comes out, from either way of
 	// keeping it (a builtin that is not implemented yet stands for any refusal)
 	{"int f(int a) { return __builtin_parity(a) ?: 2; } int main(void) { return f(3); }", "builtin __builtin_parity"},
+	{"int g; void f(int a) { __builtin_parity(a) ?: g++; } int main(void) { return 0; }", "builtin __builtin_parity"},
+	{"int g; void f(int a, int c) { c ? __builtin_parity(a) : g++; } int main(void) { return 0; }", "builtin __builtin_parity"},
+	{"__int128 f(int a) { return (__int128)__builtin_parity(a) ?: 2; } int main(void) { return 0; }", "builtin __builtin_parity"},
+	{"long double f(int a, int c) { return c ? (long double)__builtin_parity(a) : 2; } int main(void) { return 0; }", "builtin __builtin_parity"},
+	{"double _Complex f(int a, int c, double _Complex z) { return c ? (double _Complex)__builtin_parity(a) : z; } int main(void) { return 0; }", "builtin __builtin_parity"},
+	{"long double _Complex f(int a, int c, long double _Complex z) { return c ? (long double _Complex)__builtin_parity(a) : z; } int main(void) { return 0; }", "builtin __builtin_parity"},
+	{"struct S { int a; }; struct S f(int a, int c, struct S t) { return c ? (struct S){__builtin_parity(a)} : t; } int main(void) { return 0; }", "builtin __builtin_parity"},
 	{"long double f(int a) { return (long double)__builtin_parity(a) ?: 2; } int main(void) { return (int)f(3); }", "builtin __builtin_parity"},
 }
 
