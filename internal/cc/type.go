@@ -2597,15 +2597,27 @@ func usualArithmeticConversions(a, b Type) (r Type) {
 			return a
 		}
 
-		if a.Size() > b.Size() {
-			return a
-		}
+		if IsComplexType(a) && IsComplexType(b) {
+			ra, rb := intConvRanks[correspondingRealKinds[a.Kind()]], intConvRanks[correspondingRealKinds[b.Kind()]]
+			switch {
+			case ra > rb:
+				return a
+			case rb > ra:
+				return b
+			case a.Kind() == ComplexUInt || a.Kind() == ComplexUShort:
+				return a
+			}
 
-		if b.Size() > a.Size() {
 			return b
 		}
 
-		panic(todo("", a, b))
+		for _, x := range []*Type{&a, &b} {
+			if k := (*x).Kind(); complexKinds[k] {
+				*x = (*x).(*PredefinedType).c.ast.kinds[correspondingRealKinds[k]]
+			}
+		}
+
+		return usualArithmeticConversions(a, b)
 	}
 
 	if IsFloatingPointType(a) && IsFloatingPointType(b) && a.Kind() == b.Kind() {

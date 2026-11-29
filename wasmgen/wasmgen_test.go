@@ -567,6 +567,7 @@ func TestAgainstClang(t *testing.T) {
 		irreducibleProgram,
 		complexProgram,
 		intComplexProgram,
+		narrowComplexProgram,
 		ldComplexProgram,
 		vectorProgram,
 		aggValueProgram,
@@ -1009,6 +1010,65 @@ int main(void) {
 	printf("%a %a %d\n", __real__ d, __imag__ d, (int)__real__ a);
 	c = 1.0 + 2.0i;
 	printf("%d %d %d\n", __real__ c, __imag__ c, !(a - a));
+	return 0;
+}
+`
+
+// narrowComplexProgram: GNU integer complex types with char and short
+// parts, as a local, a static, a member, a parameter and a result, with
+// arithmetic that wraps at the part's width (clang computes _Complex char
+// operations in the part's own type, no promotion), conversions on store,
+// and __real__ and __imag__ as lvalues.
+const narrowComplexProgram = `#include <stdio.h>
+typedef __complex__ char cc;
+typedef __complex__ short cs;
+typedef __complex__ unsigned short cus;
+struct S { char pad; cc c; cs s; cus u; };
+struct T { cus x; };
+struct U { cc a, b; };
+static cc gc = 100 + 100i;
+static cus gu = 65535 + 3i;
+static struct S gs = { 1, 5 + 6i, -300 + 301i, 40000 + 50000i };
+static struct T gt = { 100 + 200i };
+static struct U gu2 = { 1 + 2i, 3 + 4i };
+static cc mkc(int r, int i) { cc z; __real__ z = r; __imag__ z = i; return z; }
+static cs mks(int r, int i) { cs z; __real__ z = r; __imag__ z = i; return z; }
+static cc mulc(cc a, cc b) { return a * b; }
+static cus mulu(cus a, cus b) { return a * b; }
+static cc divc(cc a, cc b) { return a / b; }
+static cus divu(cus a, cus b) { return a / b; }
+static struct T rett(struct T t) { return t; }
+static int sumu(struct U u) { return (__real__ u.a + __imag__ u.a) * 10 + __real__ u.b + __imag__ u.b; }
+static void pc(const char *n, cc z) { printf("%s %d %d\n", n, __real__ z, __imag__ z); }
+static void ps(const char *n, cs z) { printf("%s %d %d\n", n, __real__ z, __imag__ z); }
+static void pu(const char *n, cus z) { printf("%s %u %u\n", n, __real__ z, __imag__ z); }
+int main(void) {
+	cc a = 100 + 100i, b = 3 + 4i, c;
+	cs s = 30000 + 20000i, t = 7 - 9i, r;
+	cus u = 65535 + 1i, v = 300 + 7i, w;
+	printf("%d %d %d %d %d %d\n", (int)sizeof(cc), (int)__alignof__(cc), (int)sizeof(cs), (int)sizeof(cus), (int)sizeof(struct S), (int)sizeof(struct U));
+	pc("add", a + b); pc("sub", a - b); pc("mul", a * b); pc("div", a / b); pc("neg", -a); pc("cpl", ~a); pc("pos", +a);
+	ps("sadd", s + t); ps("smul", s * t); ps("sdiv", s / t); ps("sneg", -s); ps("scpl", ~s);
+	pu("uadd", u + v); pu("usub", v - u); pu("umul", u * v); pu("udiv", u / v); pu("uneg", -u); pu("ucpl", ~u);
+	pc("mixi", a + 1000); pc("mixm", a * 3); pc("mixd", b / 2); pc("mixl", 5 - b);
+	ps("mixs", s * 2); pu("mixu", u + 70000);
+	pc("conv", mkc(300, -129)); ps("convs", mks(70000, -40000));
+	c = a; c += b; pc("pe", c); c = a; c *= b; pc("me", c); c = a; c /= b; pc("de", c); c = a; c -= 1000; pc("se", c);
+	w = u; w *= v; pu("wm", w); w = u; w /= v; pu("wd", w);
+	r = s; r += t; ps("rs", r);
+	__real__ c = 200; __imag__ c -= 300; pc("lv", c);
+	__real__ w = -1; __imag__ w += 70000; pu("lvu", w);
+	__imag__ r = 40000; ps("lvs", r);
+	{ char *p = &__real__ c; short *q = &__imag__ r; *p = 9; *q += 1; pc("addr", c); ps("addrs", r); }
+	pc("sg", gc); pu("sgu", gu); pc("gm", gs.c); ps("gms", gs.s); pu("gmu", gs.u); pu("gt", gt.x);
+	pu("rt", rett(gt).x); printf("%d %d\n", (int)sizeof(gt), sumu(gu2));
+	pc("mulc", mulc(a, b)); pu("mulu", mulu(u, v)); pc("divc", divc(a, b)); pu("divu", divu(u, v));
+	printf("%d %d %d %d\n", a == a, a != b, u == u, s != s);
+	printf("%d %d %d\n", !a, (int)a, (int)(unsigned short)v);
+	c = b ? a : b; pc("cond", c);
+	c = 5; pc("fromint", c); c = 2.7 + 3.9i; pc("fromdbl", c);
+	s = a; ps("c2s", s); a = s; pc("s2c", a); u = a; pu("c2u", u);
+	{ cc arr[3] = { 1 + 2i, 3 + 4i, 5 + 6i }; int i, n = 0; for (i = 0; i < 3; i++) n += (__real__ arr[i]) * 10 + __imag__ arr[i]; printf("%d %d\n", n, (int)sizeof arr); }
 	return 0;
 }
 `
@@ -1719,6 +1779,13 @@ struct SC { char c; };
 struct SS { short s; };
 struct SA { char x[1]; };
 long long vnarrow(int n, ...);
+typedef _Complex char CC8;
+typedef _Complex short CS16;
+typedef _Complex unsigned short CU16;
+CC8 mkcc(int r, int i);
+CS16 mkcs(int r, int i);
+CU16 mkcu(int r, int i);
+int getcc(CC8 z, CS16 w, CU16 v);
 `
 
 const abiLib = `struct P mkp(int a, int b) { struct P p; p.a = a; p.b = b; return p; }
@@ -1778,10 +1845,22 @@ long long vnarrow(int n, ...) {
 	va_end(ap);
 	return t;
 }
+CC8 mkcc(int r, int i) { CC8 z; __real__ z = r; __imag__ z = i; return z; }
+CS16 mkcs(int r, int i) { CS16 z; __real__ z = r; __imag__ z = i; return z; }
+CU16 mkcu(int r, int i) { CU16 z; __real__ z = r; __imag__ z = i; return z; }
+int getcc(CC8 z, CS16 w, CU16 v) { return (__real__ z * 3 + __imag__ z) * 7 + (__real__ w - __imag__ w) + (int)(__real__ v + __imag__ v); }
 `
 
 const abiMain = `void abort(void);
 int main(void) {
+	{
+		CC8 z = mkcc(-5, 6);
+		CS16 w = mkcs(-300, 400);
+		CU16 v = mkcu(65535, 2);
+		if (__real__ z != -5 || __imag__ z != 6 || __real__ w != -300 || __imag__ w != 400 || __real__ v != 65535 || __imag__ v != 2) abort();
+		if (getcc(z, w, v) != (-15 + 6) * 7 + (-700) + 65537) abort();
+		if (getcc(mkcc(300, 1), mkcs(1, 2), mkcu(1, 1)) != (44 * 3 + 1) * 7 - 1 + 2) abort();
+	}
 	struct P p = mkp(3, 4);
 	struct Big b = mkbig(2);
 	struct E e = mke();
