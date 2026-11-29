@@ -353,6 +353,9 @@ func FuzzCompile(f *testing.F) {
 	for _, s := range aliasPrograms {
 		f.Add([]byte(s))
 	}
+	for _, r := range famRefusals {
+		f.Add([]byte(r.src))
+	}
 	// Attributes with an argument, written without one: `attr`, `attr()`,
 	// `attr(,)` (go-embedded-c/c#71).
 	for _, a := range []string{"aligned", "__aligned__", "vector_size", "visibility", "alias", "mode", "packed", "section"} {
@@ -605,6 +608,7 @@ func TestAgainstClang(t *testing.T) {
 		vlaProgram,
 		vlaParamProgram,
 		wcharInitProgram,
+		famInitProgram,
 		localLabelProgram,
 		// __func__ (C11 6.4.2.2): each function's own, printed, indexed, its
 		// size, its address stable across calls

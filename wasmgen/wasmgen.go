@@ -392,7 +392,7 @@ const maxObject = 16 << 20
 // names them (.data.x, .bss.x).
 func (m *module) object(d *cc.Declarator, id *cc.InitDeclarator) error {
 	t := d.Type()
-	size, err := objectSize(d, id)
+	size, err := objectSize(d, id, true)
 	if err != nil {
 		return err
 	}
@@ -407,6 +407,9 @@ func (m *module) object(d *cc.Declarator, id *cc.InitDeclarator) error {
 	if prev != nil && prev.defined {
 		if id.Case == cc.InitDeclaratorInit {
 			seg := &m.o.Segments[prev.seg]
+			if int64(len(seg.Init)) < size {
+				return unsupported(d, "definition larger than its tentative one")
+			}
 			clear(seg.Init)
 			seg.Relocs, seg.Name = nil, ".data."+name
 			return m.initSegment(prev.seg, id.Initializer)
@@ -501,7 +504,7 @@ func (m *module) staticLocal(fn string, d *cc.Declarator, id *cc.InitDeclarator)
 		return nil
 	}
 	t := d.Type()
-	size, err := objectSize(d, id)
+	size, err := objectSize(d, id, true)
 	if err != nil {
 		return err
 	}

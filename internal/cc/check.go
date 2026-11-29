@@ -76,6 +76,8 @@ type ctx struct {
 	voidT        Type
 	wcharT0      Type
 
+	famInits []Type // go-embedded-c patch, see fam.go
+
 	inLoop      int
 	inSwitch    int
 	indentN     int // debug
@@ -1376,7 +1378,7 @@ func (n *InitDeclarator) check(c *ctx, t Type, isExtern, isStatic, isAtomic, isT
 				u = prior
 			}
 		}
-		n.Initializer.check(c, nil, u, 0, nil, nil)
+		n.Initializer.famInits = c.checkFAM(func() { n.Initializer.check(c, nil, u, 0, nil, nil) })
 		if t.Kind() == Array && t.IsIncomplete() {
 			n.Declarator.typ = u
 		}
@@ -1844,8 +1846,9 @@ func (n *InitializerList) checkStruct(c *ctx, currObj Type, t *StructType, off i
 		if fam := t.FlexibleArrayMember().Type(); fam.IsIncomplete() {
 			defer func() {
 				if !fam.IsIncomplete() {
-					size1 := t.size + fam.Size()
-					size2 := roundup(size1, int64(t.Align()))
+					c.noteFAM(t)
+					size1 := t.FlexibleArrayMember().Offset() + fam.Size()
+					size2 := max(roundup(size1, int64(t.Align())), t.size)
 					t.padding = int(size2 - size1)
 					t.size = size2
 				}
@@ -2006,7 +2009,7 @@ func arrayIndex(c *ctx, n ExpressionNode) int64 {
 	}
 
 	v, ok := int64Value(c, n)
-	if !ok || v < 0 {
+	if !ok || v < 0 || v > 1<<31-1 {
 		c.errors.add(errorf("%v: invalid array index", n.Position()))
 		return -1
 	}
@@ -5214,7 +5217,7 @@ out:
 			break
 		}
 
-		if n := n.InitializerList.check(c, n.Type(), n.Type(), 0); n != nil {
+		if n := c.checkComplit(n); n != nil {
 			c.errors.add(errorf("%v: too many items in initializer", n.Position()))
 		}
 		n.setPure(n.InitializerList.pure(c))

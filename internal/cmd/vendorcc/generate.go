@@ -548,7 +548,76 @@ var patches = []filePatch{
 			"func isHexDigit(c byte) bool {\n\treturn c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'\n}\n\n" +
 			"// universal-character-name\t\\\\u{hex-quad}",
 	},
+	{
+		File: "check.go",
+		Why:  "the offsets of the structures whose flexible array member an initializer gives elements (GCC manual, Zero Length: static initialization; fam.go, go-embedded-c/c#38)",
+		Old:  "\twcharT0      Type\n\n\tinLoop ",
+		New:  "\twcharT0      Type\n\n\tfamInits []Type // go-embedded-c patch, see fam.go\n\n\tinLoop ",
+	},
+	{
+		File: "ast.go",
+		Why:  "the same, kept on the outermost initializer of an object",
+		Old:  "\tfield  *Field\n\tnelems int64\n",
+		New:  "\tfield  *Field\n\tnelems int64\n\n\tfamInits []Type // go-embedded-c patch, see fam.go\n",
+	},
+	{
+		File: "check.go",
+		Why:  "an index past 2^31-1 designates no element of any object on wasm32 (size_t has 32 bits) and wrapped the byte offset of the element that follows it, silently dropping the initializer of a flexible array member",
+		Old:  "\tv, ok := int64Value(c, n)\n\tif !ok || v < 0 {\n\t\tc.errors.add(errorf(\"%v: invalid array index\", n.Position()))\n",
+		New:  "\tv, ok := int64Value(c, n)\n\tif !ok || v < 0 || v > 1<<31-1 {\n\t\tc.errors.add(errorf(\"%v: invalid array index\", n.Position()))\n",
+	},
+	{
+		File: "check.go",
+		Why:  "an object's initializer records where it gave a flexible array member elements",
+		Old:  "\t\tn.Initializer.check(c, nil, u, 0, nil, nil)\n",
+		New:  "\t\tn.Initializer.famInits = c.checkFAM(func() { n.Initializer.check(c, nil, u, 0, nil, nil) })\n",
+	},
+	{
+		File: "check.go",
+		Why:  "the size of a structure whose flexible array member was initialized was its size plus the member's, not the member's offset plus its size: a 3-byte tail after a char at offset 9 of a 16-byte structure made 24, not 16 (GCC manual, Zero Length); and the initialization is recorded",
+		Old:  "\t\t\t\t\tsize1 := t.size + fam.Size()\n\t\t\t\t\tsize2 := roundup(size1, int64(t.Align()))\n",
+		New:  "\t\t\t\t\tc.noteFAM(t)\n\t\t\t\t\tsize1 := t.FlexibleArrayMember().Offset() + fam.Size()\n\t\t\t\t\tsize2 := max(roundup(size1, int64(t.Align())), t.size)\n",
+	},
+	{
+		File: "check.go",
+		Why:  "a compound literal gave a flexible array member elements by completing the type of every object of that structure; it is refused",
+		Old:  "\t\tif n := n.InitializerList.check(c, n.Type(), n.Type(), 0); n != nil {\n",
+		New:  "\t\tif n := c.checkComplit(n); n != nil {\n",
+	},
 }
+
+// famGo is added to the package: the flexible array member initializers
+// (GCC manual, Zero Length, static initialization).
+const famGo = `package cc
+
+// FlexibleInits returns the structure types of the object n initializes
+// whose flexible array member the initializer gave elements, one per
+// structure (an array of them lists its type once for each element); nil when
+// it gave none. n is the outermost initializer of the object, whose type is
+// the one a top-level structure appears as.
+func (n *Initializer) FlexibleInits() []Type { return n.famInits }
+
+func (c *ctx) noteFAM(t Type) { c.famInits = append(c.famInits, t) }
+
+// checkFAM runs f and returns the structure types it noted.
+func (c *ctx) checkFAM(f func()) []Type {
+	saved := c.famInits
+	c.famInits = nil
+	f()
+	r := c.famInits
+	c.famInits = saved
+	return r
+}
+
+// checkComplit checks the braced list of the compound literal n, which may
+// not give a flexible array member elements.
+func (c *ctx) checkComplit(n *PostfixExpression) (r *InitializerList) {
+	if len(c.checkFAM(func() { r = n.InitializerList.check(c, n.Type(), n.Type(), 0) })) != 0 {
+		c.errors.add(errorf("%v: initialization of a flexible array member in a compound literal", n.Position()))
+	}
+	return r
+}
+`
 
 // alignedGo is added to the package: the aligned attribute without an
 // argument (go-embedded-c/c#71).
@@ -1213,7 +1282,7 @@ func Generate(out, src string) error {
 	if err != nil {
 		return err
 	}
-	files := map[string]string{"budget.go": budgetGo, "mode.go": modeGo, "packed.go": packedGo, "bitfield.go": bitfieldGo, "vector.go": vectorGo, "aligned.go": alignedGo}
+	files := map[string]string{"budget.go": budgetGo, "mode.go": modeGo, "packed.go": packedGo, "bitfield.go": bitfieldGo, "vector.go": vectorGo, "aligned.go": alignedGo, "fam.go": famGo}
 	for _, e := range entries {
 		n := e.Name()
 		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {

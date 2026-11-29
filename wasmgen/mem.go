@@ -41,7 +41,7 @@ func (m *module) staticInit(in *cc.Initializer, seg *wasm.Segment) error {
 			return unsupported(in, "non-constant bit-field initializer")
 		}
 		off := in.Offset()
-		if off < 0 || off+u.bytes > int64(len(seg.Init)) {
+		if off < 0 || off > int64(len(seg.Init))-u.bytes {
 			return unsupported(in, "initializer outside its object")
 		}
 		staticBitfield(seg.Init, off, u, v)
@@ -50,7 +50,10 @@ func (m *module) staticInit(in *cc.Initializer, seg *wasm.Segment) error {
 	t, e, off := in.Type(), in.AssignmentExpression, in.Offset()
 	for i := range in.Len() {
 		at := off + i*t.Size()
-		if at < 0 || at+t.Size() > int64(len(seg.Init)) {
+		// Written without a sum that could wrap: the leaf is inside the
+		// storage computed for the object, a flexible array member's tail
+		// included, or it is refused.
+		if at < 0 || at > int64(len(seg.Init))-t.Size() {
 			return unsupported(in, "initializer outside its object")
 		}
 		if err := m.staticValue(e, t, seg, at); err != nil {
@@ -996,7 +999,7 @@ func (g *fgen) memoryLocal(d *cc.Declarator, id *cc.InitDeclarator) error {
 	if a, ok := t.(*cc.ArrayType); ok && a.IsVLA() {
 		return g.vlaLocal(d, id, a)
 	}
-	size, err := objectSize(d, id)
+	size, err := objectSize(d, id, false)
 	if err != nil {
 		return err
 	}
@@ -1027,9 +1030,12 @@ func (g *fgen) memoryLocal(d *cc.Declarator, id *cc.InitDeclarator) error {
 // takes it from its initialiser (C11 6.7.9p22): a string literal's length
 // and NUL for char s[] = "…", which cc/v4 types as the decayed pointer, or
 // the braced list's type; GNU C's `int d[][8] = {}` has size 0.
-func objectSize(d *cc.Declarator, id *cc.InitDeclarator) (int64, error) {
+func objectSize(d *cc.Declarator, id *cc.InitDeclarator, static bool) (int64, error) {
 	t := d.Type()
 	if size := t.Size(); size >= 0 && !t.IsIncomplete() {
+		if id.Case == cc.InitDeclaratorInit {
+			return tailSize(d, id.Initializer, size, static)
+		}
 		return size, nil
 	}
 	if id.Case != cc.InitDeclaratorInit {
@@ -1046,6 +1052,36 @@ func objectSize(d *cc.Declarator, id *cc.InitDeclarator) (int64, error) {
 		return 0, nil
 	}
 	return 0, unsupported(d, "object whose size the initializer does not give")
+}
+
+// tailSize is the storage of the object d, of size bytes without a tail, when
+// its initializer in gives the flexible array member of its structure
+// elements: GCC's static initialization of a flexible array member (GCC
+// manual, Zero Length), which clang accepts for the outermost structure of an
+// object of static storage duration only. sizeof the object stays size; the
+// storage is the member's offset plus the elements it was given, rounded up to
+// the alignment of the structure (cc computes it on a copy of the type). A
+// nested structure, an array of them, a union member, and an automatic object
+// are refused, as clang refuses them ("initialization of flexible array member
+// is not allowed"). The result is bounded by maxObject.
+func tailSize(d *cc.Declarator, in *cc.Initializer, size int64, static bool) (int64, error) {
+	structs := in.FlexibleInits()
+	if len(structs) == 0 {
+		return size, nil
+	}
+	if !static {
+		return 0, unsupported(d, "initializer of a flexible array member in an automatic object")
+	}
+	st, ok := in.Type().(*cc.StructType)
+	if !ok || len(structs) != 1 || structs[0] != cc.Type(st) {
+		return 0, unsupported(d, "initializer of a flexible array member that is not the outermost structure of the object")
+	}
+	if total := st.Size(); total > maxObject {
+		return 0, unsupported(d, "flexible array member initializer larger than the limit")
+	} else if total >= size {
+		return total, nil
+	}
+	return 0, unsupported(d, "flexible array member initializer of an unrepresentable size")
 }
 
 // localInit stores the leaves of an initialiser into the object at slot.
