@@ -115,6 +115,10 @@ func TestCorpusGCCTorture(t *testing.T) {
 		name := filepath.Base(p)
 		_, known := knownDifferent[name]
 		fate[rel] = "different"
+		if known {
+			// Examined, and not the generator's: the gap lists it apart.
+			fate[rel] = "known difference"
+		}
 		switch {
 		case same(a, b) && known:
 			t.Errorf("%s agrees with clang now: drop it from knownDifferent", name)
@@ -195,10 +199,16 @@ func reportGap(t *testing.T, fate map[string]string, report string) {
 	})
 	n := 0
 	for _, k := range keys {
+		if k == "known difference" {
+			// Each is in knownDifferent with its reason: not a gap a wave can close.
+			t.Logf("known %3d  %s: %s", len(byFate[k]), k, strings.Join(byFate[k], " "))
+			continue
+		}
 		n += len(byFate[k])
 		t.Logf("gap %3d  %s: %s", len(byFate[k]), k, strings.Join(byFate[k], " "))
 	}
-	t.Logf("gap: %d of the %d files clang compiles do not run the same here", n, compiled)
+	t.Logf("gap: %d of the %d files clang compiles do not run the same here (%d more are known differences, examined)",
+		n, compiled, len(byFate["known difference"]))
 }
 
 // sameList holds, one per line, the torture files that ran the same as
