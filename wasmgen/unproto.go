@@ -100,7 +100,7 @@ func (g *fgen) unprototypedImport(x *cc.PostfixExpression, d *cc.Declarator, arg
 func fitArguments(n cc.Node, sg *sig, args []cc.ExpressionNode) (kept, extra []cc.ExpressionNode, fill int, err error) {
 	k := min(len(args), len(sg.params))
 	refuse := func() ([]cc.ExpressionNode, []cc.ExpressionNode, int, error) {
-		return nil, nil, 0, unsupported(n, "call with a different number of arguments than parameters")
+		return nil, nil, 0, unsupported(n, "call whose arguments do not fit the parameters of a function defined here")
 	}
 	for i := range k {
 		p, ok := promotedParam(args[i])

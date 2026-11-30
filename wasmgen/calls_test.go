@@ -12,21 +12,23 @@ import (
 // callsRefusals are the calls with another number of arguments than
 // parameters (C17 6.5.2.2p6: undefined) that the generator refuses rather
 // than guess, and they feed the fuzz target.
+const fitRefused = "call whose arguments do not fit the parameters of a function defined here"
+
 var callsRefusals = []struct{ src, what string }{
 	{"int f(); int main(void) { return f(1) + f(1, 2); }", "calls of a function declared without a prototype with different arguments"},
 	{"int f(); int main(void) { return f() + f(1); }", "calls of a function declared without a prototype with different arguments"},
 	{"int f(); int main(void) { return f(1) + f(1.5); }", "calls of a function declared without a prototype with different arguments"},
-	{"int y(a, b) double a; int b; { return b; } int main(void) { return y(1); }", "call with a different number of arguments than parameters"},
-	{"int y(a, b) int a; int b; { return b; } int main(void) { return y(1.5); }", "call with a different number of arguments than parameters"},
-	{"struct S { int a[3]; }; int y(a) struct S a; { return a.a[0]; } int main(void) { return y(); }", "call with a different number of arguments than parameters"},
-	{"struct S { int a[3]; }; int y(a) int a; { return a; } int main(void) { struct S s; return y(s, 1); }", "call with a different number of arguments than parameters"},
+	{"int y(a, b) double a; int b; { return b; } int main(void) { return y(1); }", fitRefused},
+	{"int y(a, b) int a; int b; { return b; } int main(void) { return y(1.5); }", fitRefused},
+	{"struct S { int a[3]; }; int y(a) struct S a; { return a.a[0]; } int main(void) { return y(); }", fitRefused},
+	{"struct S { int a[3]; }; int y(a) int a; { return a; } int main(void) { struct S s; return y(s, 1); }", fitRefused},
 	{"void exit(); int main(void) { exit(1, 2); return 0; }", "call with a different number of arguments than parameters"},
 	{"int main(void) { return strcmp(\"a\"); }", "call with a different number of arguments than parameters"},
 	{"struct S; struct S f(); int main(void) { f(1); return 0; }", "result of type struct S {}"},
 	{"struct S; struct S (*p)(); int main(void) { p(1); return 0; }", "result of type struct S {}"},
 	{"void g(void); int f(); int main(void) { return f(g()); }", "argument of type void in a call without a prototype"},
 	{"void g(void); int (*p)(); int main(void) { return p(g()); }", "argument of type void in a call without a prototype"},
-	{"int y(a, b) long double a; int b; { return b; } int main(void) { return y(1.0L); }", "call with a different number of arguments than parameters"},
+	{"int y(a, b) long double a; int b; { return b; } int main(void) { return y(1.0L); }", fitRefused},
 }
 
 // callsPrograms are calls without a prototype that compile: the seeds of the
