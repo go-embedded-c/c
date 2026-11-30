@@ -302,20 +302,24 @@ func (m *module) declareFunction(fd *cc.FunctionDefinition) error {
 		return unsupported(d, "function defined twice")
 	}
 	symName := name
-	if name == "main" && len(sg.params) != 0 {
+	if name == "main" && len(sg.params) == 2 && !sg.variadic && sg.params[0].s.vt == wasm.I32 && !sg.params[0].s.ptr && sg.params[1].s.ptr {
 		// int main(int argc, char *argv[]) is the symbol __main_argc_argv
 		// (BasicCABI.md, "User entrypoint"), and clang emits no `main`:
 		// wasi-libc's __main_void calls it with the arguments.
-		if len(sg.params) != 2 || sg.variadic || sg.params[0].s.vt != wasm.I32 || sg.params[0].s.ptr || !sg.params[1].s.ptr {
-			return unsupported(d, "main with parameters other than (int, char **)")
-		}
+		//
+		// Any other main that takes parameters, main(int) or main(int,
+		// char **, char **), stays a plain `main` as clang emits it (probed:
+		// .functype main (i32, i32, i32)). Nothing calls it: crt1's
+		// __main_void calls __main_argc_argv, which no one defines, and
+		// wasm-ld makes that an `unreachable` stub, so the program traps as
+		// clang's does (gcc torture alias-4.c, main (int argc)).
 		symName = "__main_argc_argv"
 	}
 	m.o.Funcs = append(m.o.Funcs, wasm.Func{Type: m.wasmType(sg)})
 	f := &funcSym{defined: true, pos: len(m.o.Funcs) - 1, sig: sg}
 	f.sym = m.symbol(wasm.Symbol{Kind: wasm.SymFunction, Flags: linkFlags(d), Name: symName})
 	m.funcs[name] = f
-	if symName == "main" {
+	if symName == "main" && len(sg.params) == 0 && !sg.variadic {
 		// wasi-libc's crt1.o calls __main_void for a main that takes no
 		// arguments; clang defines it on the same function.
 		alias := *f
@@ -351,11 +355,40 @@ func (m *module) callee(n cc.Node, name string, d *cc.Declarator) (*funcSym, err
 
 // importFunc imports env.name with the given signature.
 func (m *module) importFunc(name string, sg sig) *funcSym {
+	return m.importFuncAs(name, name, sg)
+}
+
+// importFuncAs imports env.name under the key of m.funcs; a key that is not
+// an identifier keeps the import apart from a function of this unit that has
+// the same name.
+func (m *module) importFuncAs(key, name string, sg sig) *funcSym {
 	m.o.Imports = append(m.o.Imports, wasm.Import{Name: name, Type: m.wasmType(sg)})
 	f := &funcSym{pos: len(m.o.Imports) - 1, sig: sg}
 	f.sym = m.symbol(wasm.Symbol{Kind: wasm.SymFunction, Flags: wasm.SymUndefined})
-	m.funcs[name] = f
+	m.funcs[key] = f
 	return f
+}
+
+// libraryShadowed returns the import of the library function name, which a
+// call of its __builtin_ spelling reaches, when this unit defines a static
+// function of that name: clang calls the library's, not the static one (gcc
+// torture 921007-1.c). It is nil when the unit defines no such function.
+func (m *module) libraryShadowed(n cc.Node, name string, d *cc.Declarator) (*funcSym, error) {
+	if def := m.defs[name]; def == nil || def.Linkage() != cc.Internal {
+		return nil, nil
+	}
+	if f := m.funcs["lib:"+name]; f != nil {
+		return f, nil
+	}
+	ft, ok := d.Type().(*cc.FunctionType)
+	if !ok {
+		return nil, unsupported(n, "call of a non-function")
+	}
+	sg, err := signature(n, ft)
+	if err != nil {
+		return nil, err
+	}
+	return m.importFuncAs("lib:"+name, name, sg), nil
 }
 
 // declaration handles a file-scope declaration: typedefs and prototypes

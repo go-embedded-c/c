@@ -21,7 +21,7 @@ is checked against a reference, never against expectations written by hand.
 |---|---|---|
 | M0 oracle harness | `internal/oracle`, `cmd/coracle`, golden file, corpus runner, cc/v4 parse smoke test | **done** |
 | M1 front end | package `cell`: splitter, declaration/statement classification, hoisting, embedded headers, defines/uses with `Def`, prelude; go-notebook's C language is built on it (v0.2.1). The wasm32 `ABI` is not yet upstreamed. | **done** |
-| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `?:` without a middle operand, case ranges, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode`, `packed` and `alias` attributes (variables and functions defined in the unit), clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, `__label__` local label declarations (also inside statement expressions) and the static initialisation of a flexible array member (the outermost structure of an object of static storage duration, as clang accepts it; [GCC, Zero Length](https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html)). 1697 gcc torture files run as under clang | **in progress** |
+| M2 code generator | package `wasmgen`, cc/v4 AST → relocatable wasm32 object; design in [docs/design-m2.md](docs/design-m2.md). W1–W3, W4a–W4d and W5–W7 are done: object writer, the `wasm-ld` + wazero harness against clang, integer expressions, locals, globals, calls, control flow structured after Ramsey (2022), memory (pointers, arrays, the linear-stack frame, string literals, static addresses), structures and unions with the BasicCABI passing rules, variadic functions, static locals and `__func__`, `?:` without a middle operand, case ranges, `main(argc, argv)`, `float`, `double` and `long double` (binary128), `float`, `double`, `long double` and GNU integer `_Complex` (parts of `char`, `short` and wider), bit-fields, compound literals, `goto`, function pointers and the computing GCC builtins (`alloca`, `*_overflow`, the quiet comparisons, bit counts, `fabs`/`copysign`/`inf`/`nan`, `isinf`/`signbit`, `ffs`, `bswap`), address constants of members (`&s.m`, `&p->m`), `asm` statements with an empty template, the `mode`, `packed` and `alias` attributes (variables and functions defined in the unit), clang's bit-field layout and promotion, statement expressions, labels as values, irreducible loops, GNU vectors, casts to a union, `__int128`, block-scope variable-length arrays, variable-length array parameters and `wchar_t` arrays initialised from a wide string literal, `__label__` local label declarations (also inside statement expressions) and the static initialisation of a flexible array member (the outermost structure of an object of static storage duration, as clang accepts it; [GCC, Zero Length](https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html)). 1702 gcc torture files run as under clang | **in progress** |
 | M3 cell runtime | shared memory/table session, cell linker, WASI host, limits | planned |
 | M4 – M5 | notebook bridge, conformance and performance | planned |
 
@@ -193,6 +193,17 @@ W2 compiles the following:
 - direct calls, to functions defined in the unit or imported. A K&R call of
   an undeclared `exit` or `abort` gets the library's signature, as under
   clang. `abs`, `labs` and `llabs` are computed inline, as clang does.
+- calls without a prototype (C17 6.5.2.2p6, undefined when the arguments do
+  not match the definition), as clang lowers them: a function of another
+  unit declared `f()` takes the signature of the call's promoted arguments
+  (`strlen ()` called with a `char *` is `(i32) -> i32`; every call must
+  give the same one, or the call is refused); a call of a function defined
+  in the unit with more arguments than parameters evaluates and drops the
+  extra ones, and with fewer gives the missing scalar parameters zero
+  (clang's wrapper, `WebAssemblyFixFunctionBitcasts`); a call through a
+  pointer to `T (*)()` is a `call_indirect` of the arguments' signature, and
+  traps, as under clang, when the pointee's differs. A `__builtin_` library
+  call is the library's, not a static function of the same name.
 
 W3 adds control flow:
 
@@ -260,7 +271,10 @@ W4d adds:
   `function.name`, as clang names it. It is initialised once, in the data.
 - `int main(int argc, char *argv[])`, defined as `__main_argc_argv`
   (BasicCABI.md, "User entrypoint"), which wasi-libc calls with the
-  arguments.
+  arguments. A `main` with other parameters (`main (int argc)`, `main (int,
+  char **, char **)`) stays a plain `main`, as clang emits it: nothing calls
+  it, and the program traps (`unreachable`), as under clang.
+- unnamed parameters in a definition (`int f (int, char *) { … }`).
 
 W5 adds `float` and `double`, as wasm's `f32` and `f64`. Every operation
 is the one clang emits at `-O0` (checked with `llvm-objdump`):
@@ -404,7 +418,9 @@ Function pointers:
   evaluated first, then the arguments.
 - Function pointers work in static initialisers, in structures, as
   arguments and in comparisons.
-- A call through a pointer to a function without a prototype is refused.
+- A call through a pointer to a function without a prototype passes its
+  arguments after the default promotions, and traps when the pointee's
+  signature differs, as under clang (`pr67037.c`).
 
 GCC builtins that compute rather than call a library function compile to
 what clang 23.1.4 emits for wasm32:
@@ -737,8 +753,12 @@ does for structures, is the fifth):
   misaligning a `long long` in the varargs buffer, on the side that is
   ours.
 - `TestCorpusGCCTorture` counts what happens to each torture file. On
-  2026-11-29, with `__builtin_constant_p`, `choose_expr`, `bcopy`, `clrsb`,
-  `creall`, `cimagl` and `types_compatible_p`, 1695 files ran the same as
+  2026-11-29, with calls without a prototype, calls with another number of
+  arguments than parameters, other shapes of `main` and unnamed parameters,
+  1702 files ran the same as under clang, 5 gained and none lost
+  (`921007-1.c`, `alias-4.c`, `pr103209.c`, `pr67037.c`, `va-arg-2.c`);
+  earlier the same day, with `__builtin_constant_p`, `choose_expr`, `bcopy`,
+  `clrsb`, `creall`, `cimagl` and `types_compatible_p`, 1695 files ran the same as
   under clang, 5 gained and none lost (`bcp-1.c`,
   `builtin-types-compatible-p.c`, `builtins/complex-1.c`,
   `builtins/memmove.c`, `pr19449.c`; the gap is 18 of the 1713 files clang
@@ -748,7 +768,7 @@ does for structures, is the fifth):
   `20010924-1.c`; the gap is 20 of the 1713 files clang compiles); earlier
   the same day, with the `alias` attribute, 1688 files ran the same as under
   clang, 2 gained and none lost (`alias-2.c`, `alias-3.c`; the gap is 22 of
-  the 1713 files clang compiles; `alias-4.c` still waits on `main (int argc)`);
+  the 1713 files clang compiles);
   the same day, with vector compound literals as initializers, 1686 files ran
   the same as under clang, 2 gained and none lost (`pr53645.c`,
   `pr53645-2.c`); the gap is 24 of the 1713 files clang compiles, and the
