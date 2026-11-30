@@ -342,6 +342,12 @@ func (m *module) callee(n cc.Node, name string, d *cc.Declarator) (*funcSym, err
 	if f := m.funcs[name]; f != nil {
 		return f, nil
 	}
+	return m.importDeclared(name, name, n, d)
+}
+
+// importDeclared imports env.name, under the key of m.funcs, with the
+// signature of d's declaration.
+func (m *module) importDeclared(key, name string, n cc.Node, d *cc.Declarator) (*funcSym, error) {
 	ft, ok := d.Type().(*cc.FunctionType)
 	if !ok {
 		return nil, unsupported(n, "call of a non-function")
@@ -350,7 +356,7 @@ func (m *module) callee(n cc.Node, name string, d *cc.Declarator) (*funcSym, err
 	if err != nil {
 		return nil, err
 	}
-	return m.importFunc(name, sg), nil
+	return m.importFuncAs(key, name, sg), nil
 }
 
 // importFunc imports env.name with the given signature.
@@ -380,15 +386,7 @@ func (m *module) libraryShadowed(n cc.Node, name string, d *cc.Declarator) (*fun
 	if f := m.funcs["lib:"+name]; f != nil {
 		return f, nil
 	}
-	ft, ok := d.Type().(*cc.FunctionType)
-	if !ok {
-		return nil, unsupported(n, "call of a non-function")
-	}
-	sg, err := signature(n, ft)
-	if err != nil {
-		return nil, err
-	}
-	return m.importFuncAs("lib:"+name, name, sg), nil
+	return m.importDeclared("lib:"+name, name, n, d)
 }
 
 // declaration handles a file-scope declaration: typedefs and prototypes

@@ -577,6 +577,7 @@ func TestAgainstClang(t *testing.T) {
 		"extern unsigned long strlen ();\nextern int atoi ();\nint main(void) { char *s = \"seven\"; return strlen(s) + strlen(\"ab\") + atoi(\"20\"); }",
 		"int main(void) { char s[4] = \"abc\"; return strlen(s) + atoi(\"3\"); }",
 		"int abs(); int main(void) { return abs(2.9); }",
+		"static int strcmp(const char *a, const char *b) { return 7; } int main(void) { return (__builtin_strcmp(\"a\", \"b\") < 0) + (__builtin_strcmp(\"a\", \"c\") < 0) + 3; }",
 		"int f(){return 1;} int g() __attribute__((alias(\"f\"))); int main(void) { return g(1); }",
 		// a builtin call is the library's, not the static function that
 		// shares its name (921007-1.c)
