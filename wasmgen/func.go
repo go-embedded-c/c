@@ -172,10 +172,19 @@ func (m *module) function(fd *cc.FunctionDefinition) error {
 	g.fp, g.top = g.local(wasm.I32), g.local(wasm.I32)
 	for i, p := range params(ft) {
 		dp := p.Declarator
-		if dp == nil {
-			return unsupported(d, "unnamed parameter")
-		}
 		cp := f.params[i]
+		if dp == nil {
+			// An unnamed parameter (void f(int)) takes its place in the
+			// wasm signature and names nothing; the caller still passes it.
+			switch cp.pass {
+			case passIgnored:
+			case passQuad:
+				idx += 2
+			default:
+				idx++
+			}
+			continue
+		}
 		switch cp.pass {
 		case passIgnored:
 			g.slots[dp] = g.frameSlot(0, 1)
@@ -214,6 +223,9 @@ func (m *module) function(fd *cc.FunctionDefinition) error {
 	// dimensions of the pointee in paramStride, and here only the adjusted
 	// outermost one (the array declarator that names the identifier).
 	for _, p := range params(ft) {
+		if p.Declarator == nil {
+			continue
+		}
 		pointee := pointsToVLA(p.Declarator.Type())
 		for dd := p.Declarator.DirectDeclarator; dd != nil; dd = dd.DirectDeclarator {
 			switch dd.Case {
@@ -230,6 +242,9 @@ func (m *module) function(fd *cc.FunctionDefinition) error {
 		}
 	}
 	for _, p := range params(ft) {
+		if p.Declarator == nil {
+			continue
+		}
 		if err := g.paramStride(p.Declarator); err != nil {
 			return err
 		}

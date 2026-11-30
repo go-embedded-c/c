@@ -484,6 +484,7 @@
 920922-1.c
 920929-1.c
 921006-1.c
+921007-1.c
 921013-1.c
 921016-1.c
 921019-1.c
@@ -721,6 +722,7 @@
 alias-1.c
 alias-2.c
 alias-3.c
+alias-4.c
 alias-access-path-1.c
 alias-access-path-2.c
 align-1.c
@@ -1001,6 +1003,7 @@ pr100453.c
 pr101188.c
 pr101335.c
 pr102134.c
+pr103209.c
 pr103255.c
 pr103376.c
 pr103417.c
@@ -1415,6 +1418,7 @@ pr66233.c
 pr66556.c
 pr66757.c
 pr66940.c
+pr67037.c
 pr67226.c
 pr67714.c
 pr67781.c
@@ -1667,6 +1671,7 @@ va-arg-16.c
 va-arg-17.c
 va-arg-18.c
 va-arg-19.c
+va-arg-2.c
 va-arg-20.c
 va-arg-21.c
 va-arg-22.c
