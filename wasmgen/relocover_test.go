@@ -36,8 +36,40 @@ func TestComplitAddressConstant(t *testing.T) {
 		"int a[1] = {(int)(char[4]){7}};\nint main(void) { return *(char *)a[0] == 7; }",
 		"long l = (long)(unsigned)&(int){3};\nint main(void) { return *(int *)l == 3; }",
 		"int z = (int)(char *)0;\nint main(void) { return z == 0; }",
+		"struct s { int a; int f; };\nstatic const unsigned long off[1] = {(unsigned long)&((struct s *)0)->f};\nint main(void) { return off[0]; }",
+		"struct s { int a; int f; };\nint o = (int)&((struct s *)0)->f;\nint main(void) { return o; }",
+		"struct t { char c; int a[4]; };\nint o = (int)&((struct t *)0)[2].a;\nint main(void) { return o; }",
+		"struct t { char c; int a[4]; };\nint o = (int)&(*(struct t *)0).c;\nint main(void) { return o + 1; }",
+		"struct s { int a; int f; } v;\nlong o = (long)&((struct s *)&v)->f;\nint main(void) { return (struct s *)(o - 4) == &v; }",
 	} {
 		h.check(src)
+	}
+}
+
+// TestCastChainIsLinear: a chain of integer and pointer casts is walked once;
+// a walk that recursed per pointer link took 1.5 s at 24 links and did not
+// return at 40, where 2000 links take milliseconds.
+func TestCastChainIsLinear(t *testing.T) {
+	f, err := cparse.New("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast, err := f.Translate("t.c", []byte("int a = "+strings.Repeat("(int)(char *)", 2000)+"0;"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := wasmgen.Compile(ast, "t.c")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("2000 casts took more than 30 s: the walk is not linear")
 	}
 }
 

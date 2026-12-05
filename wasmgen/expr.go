@@ -17,31 +17,86 @@ import (
 // depth of a chain of casts, of an array, a function or such a pointer:
 // (int)&(int){7} and (long)(unsigned)&(int){7} report 7, the value of the
 // literal, where they are its address.
+//
+// The chain is walked once, without recursion: a recursion per pointer link
+// that walked the rest again was exponential in the number of links.
 func intValue(e cc.ExpressionNode) (int64, bool) {
-	if e.Type() != nil && e.Type().Kind() == cc.Ptr {
-		x, ok := strip(e).(*cc.CastExpression)
-		if !ok || x.Case != cc.CastExpressionCast {
+	var val cc.ExpressionNode // the outermost link that is not a pointer
+	for n, top := e, true; ; top = false {
+		ptr := n.Type() != nil && n.Type().Kind() == cc.Ptr
+		if !top && (n.Type().Kind() == cc.Array || n.Type().Kind() == cc.Function) {
 			return 0, false
 		}
-		return intValue(x.CastExpression)
-	}
-	for x, ok := strip(e).(*cc.CastExpression); ok && x.Case == cc.CastExpressionCast; x, ok = strip(x.CastExpression).(*cc.CastExpression) {
-		switch x.CastExpression.Type().Kind() {
-		case cc.Ptr:
-			if _, ok := intValue(x.CastExpression); !ok {
+		if !ptr && val == nil {
+			val = n
+		}
+		x, ok := strip(n).(*cc.CastExpression)
+		if !ok || x.Case != cc.CastExpressionCast {
+			if ptr && (val == nil || !nullBased(n)) {
 				return 0, false
 			}
-		case cc.Array, cc.Function:
-			return 0, false
+			break
 		}
+		n = x.CastExpression
 	}
-	switch v := e.Value().(type) {
+	switch v := val.Value().(type) {
 	case cc.Int64Value:
 		return int64(v), true
 	case cc.UInt64Value:
 		return int64(v), true
 	}
 	return 0, false
+}
+
+// nullBased reports whether the pointer p is an address computed from an
+// integer cast to a pointer, as in the offsetof idiom &((struct s *)0)->f,
+// whose integer cast cc/v4 folds to the member's offset, as clang does. Any
+// other base is an object whose address only the linker knows. The walk
+// follows one operand per step, so it is linear in the depth of p.
+func nullBased(p cc.ExpressionNode) bool {
+	lvalue := false // p designates an object, not a pointer to one
+	for {
+		switch x := strip(p).(type) {
+		case *cc.CastExpression:
+			if lvalue || x.Case != cc.CastExpressionCast || x.Type() == nil || x.Type().Kind() != cc.Ptr {
+				return false
+			}
+			t := x.CastExpression.Type()
+			if t != nil && cc.IsIntegerType(t) {
+				return true
+			}
+			p = x.CastExpression
+		case *cc.UnaryExpression:
+			switch {
+			case !lvalue && x.Case == cc.UnaryExpressionAddrof:
+				p, lvalue = x.CastExpression, true
+			case lvalue && x.Case == cc.UnaryExpressionDeref:
+				p, lvalue = x.CastExpression, false
+			default:
+				return false
+			}
+		case *cc.PostfixExpression:
+			if !lvalue {
+				return false
+			}
+			switch x.Case {
+			case cc.PostfixExpressionSelect:
+				p = x.PostfixExpression
+			case cc.PostfixExpressionPSelect:
+				p, lvalue = x.PostfixExpression, false
+			case cc.PostfixExpressionIndex:
+				// p[i] goes on to the pointer p; a[i] on an array and i[p]
+				// go on to an array object or an integer, which the next
+				// step refuses, as cc/v4 folds neither (value.go,
+				// PostfixExpression.eval)
+				p, lvalue = x.PostfixExpression, false
+			default:
+				return false
+			}
+		default:
+			return false
+		}
+	}
 }
 
 // convertConst returns v converted to s, normalised as values of s are kept
