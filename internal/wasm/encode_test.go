@@ -37,6 +37,23 @@ func TestLEB(t *testing.T) {
 	}
 }
 
+// TestRelocTargetKind: the value of each relocation kind, and the refusal
+// of a symbol of another kind and of an address relocation. All symbols
+// are in range, so a missing kind check is an assertion, not a panic; it
+// runs before the tests whose relocations name symbols out of range.
+func TestRelocTargetKind(t *testing.T) {
+	checkTargets(t, []targetCase{
+		{Reloc{Type: RelocTypeIndexLEB, Symbol: 9}, 9, true},
+		{Reloc{Type: RelocFunctionIndexLEB, Symbol: 0}, 7, true},
+		{Reloc{Type: RelocGlobalIndexLEB, Symbol: 1}, 3, true},
+		{Reloc{Type: RelocTableNumberLEB, Symbol: 2}, 2, true},
+		{Reloc{Type: RelocFunctionIndexLEB, Symbol: 1}, 0, false}, // a global
+		{Reloc{Type: RelocGlobalIndexLEB, Symbol: 0}, 0, false},   // a function
+		{Reloc{Type: RelocTableNumberLEB, Symbol: 3}, 0, false},   // data
+		{Reloc{Type: RelocMemoryAddrLEB, Symbol: 3}, 0, false},    // an address
+	})
+}
+
 // returns builds an object with one function () -> i32 returning v, named
 // by the given symbols.
 func returns(v int32, names ...string) *Object {
@@ -105,6 +122,87 @@ func uleb(b []byte) (uint64, int) {
 	return 0, 0
 }
 
+// TestRelocTargets: an index relocation's immediate holds its target, so a
+// validator checks a call against its real callee and a call_indirect
+// against its real type. With 0 in both, function 0 is () -> i32 and the
+// f64 argument makes the module invalid. A relocation naming a symbol of
+// another kind, or none, keeps its placeholder and does not panic.
+func TestRelocTargets(t *testing.T) {
+	caller := Func{Type: 0}
+	caller.Body = append(caller.Body, 0x44, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f) // f64.const 1
+	caller.Body = append(caller.Body, 0x10)                               // call g
+	caller.Relocs = append(caller.Relocs, Reloc{Type: RelocFunctionIndexLEB, Offset: uint32(len(caller.Body)), Symbol: 1})
+	caller.Body = AppendPaddedULEB(caller.Body, 0)
+	caller.Body = append(caller.Body, 0x44, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f) // f64.const 1
+	caller.Body = append(caller.Body, 0x41, 0x00, 0x11)                   // i32.const 0, call_indirect
+	caller.Relocs = append(caller.Relocs, Reloc{Type: RelocTypeIndexLEB, Offset: uint32(len(caller.Body)), Symbol: 1})
+	caller.Body = AppendPaddedULEB(caller.Body, 0)
+	caller.Relocs = append(caller.Relocs, Reloc{Type: RelocTableNumberLEB, Offset: uint32(len(caller.Body)), Symbol: 2})
+	caller.Body = AppendPaddedULEB(caller.Body, 0)
+	caller.Body = append(caller.Body, 0x6a) // i32.add
+	// Two relocations whose symbol cannot be resolved: out of range, and
+	// a data symbol named by a function relocation. Both are dropped.
+	caller.Body = append(caller.Body, 0x10)
+	caller.Relocs = append(caller.Relocs, Reloc{Type: RelocFunctionIndexLEB, Offset: uint32(len(caller.Body)), Symbol: 99})
+	caller.Body = AppendPaddedULEB(caller.Body, 0)
+	caller.Body = append(caller.Body, 0x1a, 0x10) // drop, call
+	caller.Relocs = append(caller.Relocs, Reloc{Type: RelocFunctionIndexLEB, Offset: uint32(len(caller.Body)), Symbol: 3})
+	caller.Body = AppendPaddedULEB(caller.Body, 0)
+	caller.Body = append(caller.Body, 0x1a) // drop
+	callee := Func{Type: 1, Body: []byte{0x41, 0x07}}
+	o := &Object{
+		Types: []FuncType{{Results: []ValType{I32}}, {Params: []ValType{F64}, Results: []ValType{I32}}},
+		Table: true,
+		Funcs: []Func{caller, callee},
+		Symbols: []Symbol{
+			{Kind: SymFunction, Index: 0, Name: "f"},
+			{Kind: SymFunction, Index: 1, Name: "g"},
+			{Kind: SymTable, Flags: SymUndefined, Index: 0, Name: "__indirect_function_table"},
+			{Kind: SymData, Flags: SymUndefined, Name: "d"},
+		},
+	}
+	ctx := context.Background()
+	rt := wazero.NewRuntime(ctx)
+	defer rt.Close(ctx)
+	if _, err := rt.CompileModule(ctx, o.Encode()); err != nil {
+		t.Errorf("invalid module: %v", err)
+	}
+	if !bytes.Equal(caller.Body[10:15], []byte{0x80, 0x80, 0x80, 0x80, 0x00}) {
+		t.Error("Encode wrote into the caller's Func.Body")
+	}
+}
+
+// targetSymbols has one symbol of each kind a relocation can name.
+var targetSymbols = &Object{Symbols: []Symbol{
+	{Kind: SymFunction, Index: 7},
+	{Kind: SymGlobal, Index: 3},
+	{Kind: SymTable, Index: 2},
+	{Kind: SymData, Index: 5},
+}}
+
+type targetCase struct {
+	r    Reloc
+	want uint32
+	ok   bool
+}
+
+func checkTargets(t *testing.T, cases []targetCase) {
+	t.Helper()
+	for _, tc := range cases {
+		if v, ok := targetSymbols.relocTarget(tc.r); v != tc.want || ok != tc.ok {
+			t.Errorf("relocTarget(%+v) = %d, %v; want %d, %v", tc.r, v, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+// TestRelocTargetRange: a symbol past the table is refused, at any width.
+func TestRelocTargetRange(t *testing.T) {
+	checkTargets(t, []targetCase{
+		{Reloc{Type: RelocFunctionIndexLEB, Symbol: 4}, 0, false},
+		{Reloc{Type: RelocFunctionIndexLEB, Symbol: 0xffffffff}, 0, false},
+	})
+}
+
 // TestRelocOffsets: a relocation's offset, relative to the code section's
 // contents, points at the 5-byte immediate it relocates.
 func TestRelocOffsets(t *testing.T) {
@@ -136,8 +234,8 @@ func TestRelocOffsets(t *testing.T) {
 	}
 	off, _ := uleb(rel[1:])
 	code := byID[secCode]
-	if got := code[off-1 : off+5]; !bytes.Equal(got, []byte{0x10, 0x80, 0x80, 0x80, 0x80, 0x00}) {
-		t.Errorf("at offset %d: % x, want the call and its padded index", off, got)
+	if got := code[off-1 : off+5]; !bytes.Equal(got, []byte{0x10, 0x81, 0x80, 0x80, 0x80, 0x00}) {
+		t.Errorf("at offset %d: % x, want the call and the padded index of f, 1", off, got)
 	}
 	if _, ok := custom["linking"]; !ok {
 		t.Error("no linking section")
