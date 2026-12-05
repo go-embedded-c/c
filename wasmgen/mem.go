@@ -245,7 +245,9 @@ func (m *module) staticValue(e cc.ExpressionNode, t cc.Type, w *segInit, off int
 	if isVec(t) {
 		// A vector leaf (an element of an array of vectors, a member): a
 		// compound literal of the same type, whose braced list is evaluated
-		// as its own object (the unlisted elements stay zero), then copied.
+		// as its own object (the unlisted elements stay zero), then copied. An
+		// address in it is refused, as clang does ("not a compile-time
+		// constant"): copying the bytes alone wrote 0 for {(v4){(int)&x, 1}}.
 		x, ok := strip(e).(*cc.PostfixExpression)
 		if !ok || x.Case != cc.PostfixExpressionComplit || !isVec(x.Type()) || x.Type().Size() != t.Size() {
 			return unsupported(e, "non-constant initializer")
@@ -253,6 +255,9 @@ func (m *module) staticValue(e cc.ExpressionNode, t cc.Type, w *segInit, off int
 		tmp := wasm.Segment{Init: make([]byte, t.Size())}
 		if err := m.staticInit(&tmp, initializers(x.InitializerList)...); err != nil {
 			return err
+		}
+		if len(tmp.Relocs) != 0 {
+			return unsupported(e, "non-constant initializer")
 		}
 		copy(seg.Init[off:off+t.Size()], tmp.Init)
 		return nil
