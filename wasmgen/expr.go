@@ -1142,8 +1142,9 @@ func (g *fgen) callAgg(x *cc.PostfixExpression, slot *int64) error {
 	if f.defined && !f.variadic && len(args) != len(f.params) {
 		// `x(){…}` called as x(0), `y(a, b)` as y(1): C leaves it undefined
 		// (C17 6.5.2.2p6); clang calls a wrapper that drops the extra
-		// arguments and gives the missing ones the null value
-		// (WebAssemblyFixFunctionBitcasts.cpp, createWrapper).
+		// arguments and gives the missing ones an undefined (poison) value,
+		// for which we pass zero (WebAssemblyFixFunctionBitcasts.cpp,
+		// createWrapper).
 		if args, extra, fill, err = fitArguments(x, &f.sig, args); err != nil {
 			return err
 		}

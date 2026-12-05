@@ -588,6 +588,20 @@ func TestAgainstClang(t *testing.T) {
 		"int a = 1; extern int b __attribute__ ((alias (\"a\")));\nint main (int argc) { int *p = &a, *q = &b; *p = 1; *q = 2; if (*p == 1) __builtin_abort (); return 0; }",
 		"int main(int argc, char **argv, char **envp) { return argc; }",
 		"int main(int argc) { return argc; }",
+		// old-style parameters take the promoted type and are narrowed in the
+		// callee (C17 6.5.2.2p6, 6.9.1p10): through a pointer, directly,
+		// with the address taken, with missing arguments
+		"int f(a) short a; { return a; } int main(void){ int (*p)() = f; return p(70000) == 4464 ? 1 : 2; }",
+		"int f(a) char a; {return a;} int main(void){ int (*p)() = f; return p(300); }",
+		"int f(a) _Bool a; {return a;} int main(void){ int (*p)() = f; return p(2); }",
+		"int f(a) float a; { return (int)(a*2); } int main(void){ int (*p)() = f; return p(1.5f); }",
+		"int f(a, b) _Bool a; int b; {return a;} int main(void){ return f(2); }",
+		"int f(a) char a; {return a;} int main(void){ return f(300); }",
+		"int f(a) unsigned short a; {return a;} int main(void){ int (*p)() = f; return p(-1) == 65535; }",
+		"int f(a) float a; { float *q = &a; return (int)(*q*2); } int main(void){ int (*p)() = f; return p(1.5f) + f(2.5f) * 10; }",
+		"int f(a) char a; { char *q = &a; return *q; } int main(void){ int (*p)() = f; return p(300); }",
+		"int f(a) _Bool a; { _Bool *q = &a; return *q; } int main(void){ int (*p)() = f; return p(2) + 5; }",
+		"int f(a, b) float a; int b; {return (int)(a*2)+b;} int main(void){ return f(1.5f, 1, 2); }",
 		// unnamed parameters (pr103209.c): scalar, aggregate, long double
 		"struct S { int a[3]; }; struct T { int a; };\nint g;\nint f(int, struct S s, long double, struct T t, double) { return s.a[1] + t.a; }\nint h(int a, int) { return a; }\nint main(void) { struct S s = {{1, 2, 3}}; struct T t = {5}; return f(1, s, 2.0L, t, 3.0) + h(4, 5); }",
 		// function pointers: in data, in locals, through structures, as

@@ -284,6 +284,32 @@ func linkFlags(d *cc.Declarator) uint32 {
 	return wasm.SymHidden // clang's default visibility for a static link
 }
 
+// checkMain refuses the main clang refuses at compile time, with its
+// diagnostics (probed: clang 23.1.4): the first parameter is an int, the
+// second and third a char **, and there are at most three.
+func checkMain(d *cc.Declarator, ft *cc.FunctionType) error {
+	ps := params(ft)
+	if len(ps) > 3 {
+		return unsupported(d, "too many parameters to 'main': must be 0 or 3 or fewer")
+	}
+	isCharPP := func(t cc.Type) bool {
+		p, ok := t.(*cc.PointerType)
+		if !ok {
+			return false
+		}
+		q, ok := p.Elem().(*cc.PointerType)
+		return ok && q.Elem().Kind() == cc.Char
+	}
+	what := []string{"first parameter of 'main' (argument count) must be of type 'int'", "second parameter of 'main' (argument vector) must be of type 'char **'", "third parameter of 'main' (environment) must be of type 'char **'"}
+	for i, p := range ps {
+		t := p.Type()
+		if i == 0 && t.Kind() != cc.Int || i > 0 && !isCharPP(t) {
+			return unsupported(d, what[i])
+		}
+	}
+	return nil
+}
+
 // declareFunction gives a definition its place and symbol before any body
 // is compiled, so calls may come before the definition.
 func (m *module) declareFunction(fd *cc.FunctionDefinition) error {
@@ -297,9 +323,17 @@ func (m *module) declareFunction(fd *cc.FunctionDefinition) error {
 	if err != nil {
 		return err
 	}
+	if fd.DeclarationList != nil {
+		sg = knrPromote(sg)
+	}
 	name := d.Name()
 	if f := m.funcs[name]; f != nil && f.defined {
 		return unsupported(d, "function defined twice")
+	}
+	if name == "main" {
+		if err := checkMain(d, ft); err != nil {
+			return err
+		}
 	}
 	symName := name
 	if name == "main" && len(sg.params) == 2 && !sg.variadic && sg.params[0].s.vt == wasm.I32 && !sg.params[0].s.ptr && sg.params[1].s.ptr {

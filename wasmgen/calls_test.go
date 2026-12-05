@@ -45,10 +45,7 @@ var callsPrograms = []string{
 	"void strlen(); static int memcmp(){return 0;} int main(void) { strlen(\"a\"); return __builtin_memcmp(\"a\", \"a\", 1) + __builtin_strlen(\"abc\"); }",
 	"int f(int, struct S { int a; } *, ...); int g(int, double, long double, struct { char c; }) { return 1; } int main(void) { return 0; }",
 	"int main(int argc) { return argc; }",
-	"int main(int argc, char **argv, char **envp, int more) { return argc; }",
 	"int main(int argc, ...) { return argc; }",
-	"int main(long argc, char **argv) { return (int)argc; }",
-	"int main(char **argv, int argc) { return argc; }",
 	"struct S { int a; }; int f(struct S, int, int[3], int (*)(int), void (*)(), double) { return 0; } int main(void) { return 0; }",
 	"static int f(unsigned char, __int128, long double _Complex) { return 1; } int main(void) { return f(0, 0, 0); }",
 }
@@ -70,6 +67,35 @@ func TestCallsRefusals(t *testing.T) {
 		if !errors.As(err, &u) || u.What != tc.what {
 			t.Errorf("%q: %v, want unsupported %q", tc.src, err, tc.what)
 		}
+	}
+}
+
+// TestMainSignatures: a main that clang rejects at compile time is refused
+// with clang's diagnostic, and clang rejects it too (the oracle); a K&R main
+// with the right types still compiles and exits as clang's.
+func TestMainSignatures(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct{ src, what string }{
+		{"int main(int argc, int argv){ return argc + 40; }", "second parameter of 'main' (argument vector) must be of type 'char **'"},
+		{"int main(char **argv, int argc){ return 40; }", "first parameter of 'main' (argument count) must be of type 'int'"},
+		{"int main(unsigned argc, char **argv){ return argc + 40; }", "first parameter of 'main' (argument count) must be of type 'int'"},
+		{"int main(int argc, char **argv, int envp){ return 40; }", "third parameter of 'main' (environment) must be of type 'char **'"},
+	} {
+		_, err := compile(t, h.front, tc.src)
+		var u *wasmgen.Unsupported
+		if !errors.As(err, &u) || u.What != tc.what {
+			t.Errorf("%q: %v, want unsupported %q", tc.src, err, tc.what)
+		}
+		if _, err := h.theirs(tc.src); err == nil {
+			t.Errorf("%q: clang accepts it", tc.src)
+		}
+	}
+	for _, src := range []string{
+		"int main(argc, argv) int argc; char **argv; { return argc + 40; }",
+		"int main(argc, argv) int argc; char *argv[]; { return argc + 40; }",
+		"int main(argc, argv, envp) int argc; char **argv, **envp; { return argc + 40; }",
+	} {
+		h.check(src)
 	}
 }
 

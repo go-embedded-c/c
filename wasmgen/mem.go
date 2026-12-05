@@ -493,6 +493,9 @@ func (g *fgen) prologue() *block {
 		g.slotAddress(p.slot)
 		g.op(opLocalGet)
 		g.uleb(uint64(p.param))
+		if p.narrow {
+			g.narrowParam(p.from, p.s)
+		}
 		op, align := p.s.store()
 		g.op(op)
 		g.uleb(uint64(align))
@@ -1178,9 +1181,20 @@ func (g *fgen) localInit(in *cc.Initializer, slot int64) error {
 	return nil
 }
 
+// narrowedParam is an old-style parameter kept in a local: the promoted
+// wasm parameter from, narrowed from fs to ts into the local to.
+type narrowedParam struct {
+	from, to uint32
+	fs, ts   scalar
+}
+
 // spilledParam is an address-taken parameter copied to the frame.
 type spilledParam struct {
 	param uint32
 	slot  int64
 	s     scalar
+	// from is what the wasm parameter holds when it is a promoted old-style
+	// one (unproto.go, knrPromote): it is narrowed to s before the store.
+	from   scalar
+	narrow bool
 }

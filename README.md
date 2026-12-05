@@ -200,10 +200,18 @@ W2 compiles the following:
   give the same one, or the call is refused); a call of a function defined
   in the unit with more arguments than parameters evaluates and drops the
   extra ones, and with fewer gives the missing scalar parameters zero
-  (clang's wrapper, `WebAssemblyFixFunctionBitcasts`); a call through a
-  pointer to `T (*)()` is a `call_indirect` of the arguments' signature, and
-  traps, as under clang, when the pointee's differs. A `__builtin_` library
-  call is the library's, not a static function of the same name.
+  (clang's wrapper, `WebAssemblyFixFunctionBitcasts`, which passes an
+  undefined value); a call through a pointer to `T (*)()` is a
+  `call_indirect` of the arguments' signature, and traps, as under clang,
+  when the pointee's differs. A `__builtin_` library call is the library's,
+  not a static function of the same name.
+- an old-style (K&R) definition takes its parameters as promoted (`char`,
+  `short`, `_Bool` as `int`, `float` as `double`; C17 6.9.1p10, N2310 draft)
+  and converts them to the declared types on entry, so `f(300)` for a `char`
+  parameter sees 44, as under clang.
+- `main` with parameter types clang rejects (more than three, a first
+  parameter other than `int`, a second or third other than `char **`) is
+  refused with clang's diagnostic.
 
 W3 adds control flow:
 
@@ -262,7 +270,7 @@ W4c adds variadic functions:
   - A literal of incomplete array type, `(int[]){…}`, is refused.
 - A function defined as `f()` and called with arguments gets them
   evaluated and dropped. That is what clang's wrapper does
-  (`WebAssemblyFixFunctionBitcasts`).
+  (`WebAssemblyFixFunctionBitcasts`, direct calls only).
 - A `float` argument is promoted to `double`.
 
 W4d adds:

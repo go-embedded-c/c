@@ -63,6 +63,7 @@ type fgen struct {
 	frameSize int64
 	slots     map[*cc.Declarator]int64 // objects in the frame, by offset
 	spilled   []spilledParam
+	narrowed  []narrowedParam                 // old-style parameters narrowed on entry
 	refs      map[*cc.Declarator]uint32       // parameters passed by address: the local holding it
 	sig       sig                             // the function's lowered signature
 	name      string                          // the function's, for its static locals' symbols
@@ -201,12 +202,21 @@ func (m *module) function(fd *cc.FunctionDefinition) error {
 			g.spilled = append(g.spilled, spilledParam{param: idx, slot: slot, s: s64}, spilledParam{param: idx + 1, slot: slot + 8, s: s64})
 			idx += 2
 		default:
-			if isAggregate(cp.t) || dp.AddressTaken() {
-				size := max(cp.t.Size(), int64(cp.s.bits/8))
-				slot := g.frameSlot(size, max(cp.t.Align(), cp.s.bits/8))
+			ds := declaredScalar(cp) // cp.s, unless an old-style parameter is promoted
+			switch {
+			case isAggregate(cp.t) || dp.AddressTaken():
+				size := max(cp.t.Size(), int64(ds.bits/8))
+				slot := g.frameSlot(size, max(cp.t.Align(), ds.bits/8))
 				g.slots[dp] = slot
-				g.spilled = append(g.spilled, spilledParam{param: idx, slot: slot, s: cp.s})
-			} else {
+				g.spilled = append(g.spilled, spilledParam{param: idx, slot: slot, s: ds, from: cp.s, narrow: ds != cp.s})
+			case ds != cp.s:
+				v := idx
+				if ds.vt != cp.s.vt {
+					v = g.local(ds.vt)
+				}
+				g.vars[dp] = v
+				g.narrowed = append(g.narrowed, narrowedParam{from: idx, to: v, fs: cp.s, ts: ds})
+			default:
 				g.vars[dp] = idx
 			}
 			idx++
@@ -216,6 +226,14 @@ func (m *module) function(fd *cc.FunctionDefinition) error {
 		g.va, g.variadic = idx, true // the address of the caller's buffer
 	}
 	g.cur = g.newBlock()
+	for _, n := range g.narrowed {
+		// C17 6.9.1p10: the promoted argument is converted to the declared type.
+		g.op(opLocalGet)
+		g.uleb(uint64(n.from))
+		g.narrowParam(n.fs, n.ts)
+		g.op(opLocalSet)
+		g.uleb(uint64(n.to))
+	}
 	// The size expressions of a parameter declared as an array (int
 	// b[a++]) are evaluated on entry (C11 6.9.1p10), for their effects:
 	// the parameter itself is adjusted to a pointer.

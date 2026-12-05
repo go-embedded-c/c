@@ -6,17 +6,20 @@ import (
 	"github.com/go-embedded-c/c/internal/cc"
 )
 
-// Calls without a prototype (C17 6.5.2.2p6): the arguments undergo the
-// default argument promotions, and a call whose argument count or types
-// differ from the function's definition is undefined. wasm types every
+// Calls without a prototype (C17 6.5.2.2p6, N2310 draft): the arguments
+// undergo the default argument promotions, and a call whose argument count or
+// types differ from the function's definition is undefined. A definition
+// without a prototype receives its arguments as promoted, and converts them
+// to the declared parameter types on entry (6.9.1p10). wasm types every
 // function, so clang lowers the call with the signature of its arguments
-// (WebAssemblyAddMissingPrototypes.cpp gives an undefined callee that
-// signature; an indirect call carries it in call_indirect, and traps when the
-// pointee's differs), and a call of a function defined here with other
-// arguments goes through a wrapper that drops the extra arguments and gives
-// the missing ones the null value (WebAssemblyFixFunctionBitcasts.cpp,
-// createWrapper). Probed with clang 23.1.4: gcc torture pr67037.c,
-// va-arg-2.c, 920501-1.c.
+// (WebAssemblyAddMissingPrototypes.cpp gives a declaration without a
+// prototype the signature of its first call; an indirect call carries the
+// signature in call_indirect, which traps when the pointee's differs), and a
+// direct call of a function defined here with other arguments goes through a
+// wrapper that drops the extra arguments and gives the missing ones an
+// undefined (poison) value, for which we pass zero
+// (WebAssemblyFixFunctionBitcasts.cpp, createWrapper). Probed with clang
+// 23.1.4: gcc torture pr67037.c, va-arg-2.c, 920501-1.c.
 
 // promotedParam returns the parameter an argument is passed as after the
 // default argument promotions: an integer of rank below int as an int, a
@@ -26,6 +29,11 @@ func promotedParam(a cc.ExpressionNode) (param, bool) {
 	if t.Kind() == cc.Array || designatesArray(a) {
 		t = t.Decay()
 	}
+	return promotedOf(t)
+}
+
+// promotedOf is promotedParam of a value of type t, already decayed.
+func promotedOf(t cc.Type) (param, bool) {
 	if cc.IsIntegerType(t) {
 		t = cc.IntegerPromotion(t)
 	}
@@ -52,6 +60,53 @@ func argumentSig(n cc.Node, base sig, args []cc.ExpressionNode) (sig, error) {
 		sg.params = append(sg.params, p)
 	}
 	return sg, nil
+}
+
+// knrPromote gives the parameters of a function defined in the old style, `f(a)
+// short a;`, the wasm type of the promoted argument (C17 6.5.2.2p6: a call
+// without a prototype passes the promoted type, and 6.9.1p10 converts it to the
+// declared type on entry). Probed: clang gives such a parameter the promoted
+// type and narrows it in the callee, so a pointer to the function called with
+// p(70000) reaches `short a` as 4464, and a float parameter is an f64. The
+// prologue of the function narrows (knrNarrow); every caller passes promoted
+// values, which is what calls without a prototype do.
+func knrPromote(sg sig) sig {
+	ps := make([]param, len(sg.params))
+	copy(ps, sg.params)
+	for i, p := range ps {
+		if p.pass != passDirect || isAggregate(p.t) {
+			continue
+		}
+		if pp, ok := promotedOf(p.t); ok && pp.s != p.s {
+			ps[i].s = pp.s
+		}
+	}
+	sg.params = ps
+	return sg
+}
+
+// declaredScalar is the wasm value of the parameter p as its function sees it,
+// after the prologue: p.s except for an old-style parameter that is promoted.
+func declaredScalar(p param) scalar {
+	if p.pass != passDirect || isAggregate(p.t) {
+		return p.s
+	}
+	if pass, s, ok := abiOf(p.t); ok && pass == passDirect {
+		return s
+	}
+	return p.s
+}
+
+// narrowParam converts the promoted argument on the stack, of from, to the
+// declared parameter type to. A _Bool takes the low bit, as the truncation to
+// i1 clang emits does (`_Bool a` of an int 2 is 0).
+func (g *fgen) narrowParam(from, to scalar) {
+	if to.isBool {
+		g.constant(1, intScalar)
+		g.op(opI32And)
+		return
+	}
+	g.convert(from, to)
 }
 
 // unprototypedImport returns the import of a function declared without a
