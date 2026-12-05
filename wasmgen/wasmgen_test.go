@@ -175,7 +175,6 @@ func TestUnsupported(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ src, what string }{
-		{"int main(int c, char **v, char **e) { return 0; }", "main with parameters other than (int, char **)"},
 		{"int f(int i) { typedef struct { int c[i + 2]; } c; return sizeof(c) * 3; } int main(void) { return f(1); }", "variable-length type"},
 		{"int f(int i) { return sizeof(int[i]); } int main(void) { return f(1); }", "sizeof of a variable-length type"},
 		{"struct S { long double d; }; struct S f(struct S s) { return s; } int main(void) { return 0; }", "parameter of type struct S {d long double}"},
@@ -210,7 +209,6 @@ func TestUnsupported(t *testing.T) {
 		// A packed bit-field of 64 bits from bit 3 spans 9 bytes, more than
 		// any wasm access.
 		{"struct __attribute__((packed)) S { char c:3; unsigned long long x:64; }; int main(void) { struct S s; s.x = 1; return (int)s.x; }", "bit-field in a storage unit of odd size"},
-		{"int f(); int g(int (*p)()) { return p(1); } int main(void) { return 0; }", "call through a pointer to a function without a prototype"},
 		{"int f(int n) { int a[2][n]; return a[0][0]; } int main(void) { return f(2); }", "variable-length array with a variable inner dimension"},
 		{"int f(int n) { int a[n] __attribute__((aligned(32))); return a[0]; } int main(void) { return f(2); }", "over-aligned variable-length array"},
 		{"int f(int n) { int (a[n]); return 0; } int main(void) { return f(2); }", "variable-length array in a parenthesized declarator"},
@@ -239,7 +237,6 @@ func TestUnsupported(t *testing.T) {
 		{"int f(int n, char (*p)[n]) { return p[(int)__builtin_nanl(\"0x1g\")][0]; } int main(void) { return 0; }", "__builtin_nanl of a string clang does not read as a number"},
 		{"int f(int n, char (*p)[n][(int)__builtin_nanl(\"0x1g\")]) { return 0; } int main(void) { return 0; }", "__builtin_nanl of a string clang does not read as a number"},
 		{"int main(void) { return (int)__builtin_return_address(0); }", "builtin __builtin_return_address"},
-		{"int f(); int main(void) { return f(1); }", "call with arguments of a function declared without them in another unit"},
 		{"union U { int i; char *p; }; int main(void) { union U u = (union U)1.5; return u.i; }", "cast of double to a union without a member of its type"},
 		{"union U { int i; long double d; }; int main(void) { union U u = (union U)1.5L; return u.i; }", "cast of long double to a union"},
 		// A refusal inside a cast to a union or a statement expression is
@@ -354,6 +351,9 @@ func FuzzCompile(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	for _, r := range famRefusals {
+		f.Add([]byte(r.src))
+	}
+	for _, r := range callsRefusals {
 		f.Add([]byte(r.src))
 	}
 	// `x ?: y` and case ranges, a huge one included, and the invalid
@@ -563,6 +563,47 @@ func TestAgainstClang(t *testing.T) {
 		"char a[3][2][5] = {{\"ab\", \"cd\"}, {\"ef\", \"gh\"}}; char (*p)[5] = &a[1][1]; char *q = a[1][1]; char (*r)[5] = &a[0][1];\nint main(void) { return (*p)[1] * 1000 + q[0] + (*r)[1] * 1000000; }",
 		// calls without a prototype, with more or fewer arguments (920501-1.c)
 		"int s[2]; int calls;\nx(){if(!s[0]){s[1+s[1]]=s[1];return 1;}}\ny(a, b) int a, b; { return a * 10 + b; }\nint t(int v) { calls++; return v; }\nmain(){s[0]=s[1]=0;if(x(t(0), t(1))!=1)abort();return calls * 100 + y(4, 2);}",
+		// calls with other arguments than the parameters, direct (K&R
+		// definitions: extra arguments dropped, missing ones zero) and
+		// through a pointer, which traps in call_indirect when the pointee's
+		// signature differs (pr67037.c)
+		"int y(a, b) int a, b; { return a * 10 + b + 7; }\nint z(a) char *a; { return a == 0; }\nint s;\nint t(int v) { s = s * 10 + v; return v; }\nmain(){ return y(1) * 10000 + y(1, 2, t(3), t(4)) * 100 + z() + s; }",
+		"long f(a, b) long a; double b; { return a + (long)b; }\nint main(void) { long (*p)() = f; return (int)p(1L, 2.5) + (int)p(3L, 4.0); }",
+		"long f() { return 3; }\nint main(void) { long (*p)() = f; return (int)p() + (int)p(); }",
+		"long f() { return 3; }\nint main(void) { long (*p)() = f; return (int)p(1); }",
+		"int f(a) char a; { return a; }\nint main(void) { int (*p)() = f; return p((char)5, 1.5f, 2.5L); }",
+		"int f(int a, int b) { return a - b; }\nint main(void) { int (*p)() = f; return p(9, 4) + (*p)(1, 1); }",
+		// a function of another unit called without its prototype (va-arg-2.c)
+		"extern unsigned long strlen ();\nextern int atoi ();\nint main(void) { char *s = \"seven\"; return strlen(s) + strlen(\"ab\") + atoi(\"20\"); }",
+		"int main(void) { char s[4] = \"abc\"; return strlen(s) + atoi(\"3\"); }",
+		"int abs(); int main(void) { return abs(2.9); }",
+		"int strcmp(const char *a, const char *b) { return 7; } int main(void) { char x[2] = \"a\", y[2] = \"b\"; return __builtin_strcmp(x, y) + 3; }",
+		"int main(void) { char x[2] = \"a\", y[2] = \"b\"; return (__builtin_strcmp(x, y) < 0) + (strcmp(x, y) < 0) + 3; }",
+		"static int strcmp(const char *a, const char *b) { return 7; } int main(void) { return (__builtin_strcmp(\"a\", \"b\") < 0) + (__builtin_strcmp(\"a\", \"c\") < 0) + 3; }",
+		"int f(){return 1;} int g() __attribute__((alias(\"f\"))); int main(void) { return g(1); }",
+		// a builtin call is the library's, not the static function that
+		// shares its name (921007-1.c)
+		"void abort(void); void exit(int);\nstatic int strcmp(){return-1;}\n#define strcmp __builtin_strcmp\nint main(void) { if (strcmp(\"X\", \"X\\376\") >= 0) abort(); if (strcmp(\"b\", \"a\") <= 0) abort(); exit(0); }",
+		// main with other parameters: a plain `main` nothing calls (alias-4.c)
+		"int a = 1; extern int b __attribute__ ((alias (\"a\")));\nint main (int argc) { int *p = &a, *q = &b; *p = 1; *q = 2; if (*p == 1) __builtin_abort (); return 0; }",
+		"int main(int argc, char **argv, char **envp) { return argc; }",
+		"int main(int argc) { return argc; }",
+		// old-style parameters take the promoted type and are narrowed in the
+		// callee (C17 6.5.2.2p6, 6.9.1p10): through a pointer, directly,
+		// with the address taken, with missing arguments
+		"int f(a) short a; { return a; } int main(void){ int (*p)() = f; return p(70000) == 4464 ? 1 : 2; }",
+		"int f(a) char a; {return a;} int main(void){ int (*p)() = f; return p(300); }",
+		"int f(a) _Bool a; {return a;} int main(void){ int (*p)() = f; return p(2); }",
+		"int f(a) float a; { return (int)(a*2); } int main(void){ int (*p)() = f; return p(1.5f); }",
+		"int f(a, b) _Bool a; int b; {return a;} int main(void){ return f(2); }",
+		"int f(a) char a; {return a;} int main(void){ return f(300); }",
+		"int f(a) unsigned short a; {return a;} int main(void){ int (*p)() = f; return p(-1) == 65535; }",
+		"int f(a) float a; { float *q = &a; return (int)(*q*2); } int main(void){ int (*p)() = f; return p(1.5f) + f(2.5f) * 10; }",
+		"int f(a) char a; { char *q = &a; return *q; } int main(void){ int (*p)() = f; return p(300); }",
+		"int f(a) _Bool a; { _Bool *q = &a; return *q; } int main(void){ int (*p)() = f; return p(2) + 5; }",
+		"int f(a, b) float a; int b; {return (int)(a*2)+b;} int main(void){ return f(1.5f, 1, 2); }",
+		// unnamed parameters (pr103209.c): scalar, aggregate, long double
+		"struct S { int a[3]; }; struct T { int a; };\nint g;\nint f(int, struct S s, long double, struct T t, double) { return s.a[1] + t.a; }\nint h(int a, int) { return a; }\nint main(void) { struct S s = {{1, 2, 3}}; struct T t = {5}; return f(1, s, 2.0L, t, 3.0) + h(4, 5); }",
 		// function pointers: in data, in locals, through structures, as
 		// arguments, compared, called through (*p) and p
 		"struct op { const char *name; int (*fn)(int, int); };\nstatic int add(int a, int b) { return a + b; } int mul(int a, int b) { return a * b; } long long big(long long x) { return x << 33; }\nstruct op ops[] = {{\"add\", add}, {\"mul\", &mul}}; int (*gp)(int, int) = mul; void *vp = (void *)add;\nint apply(int (*f)(int, int), int x) { return f(x, x + 1); }\nint main(void) { int (*p)(int, int) = add, i, t = 0; long long (*q)(long long) = big; for (i = 0; i < 2; i++) t = t * 100 + ops[i].fn(3, 4); t += (*p)(1, 2) * 10000 + apply(mul, 5) + apply(gp, 2) * 1000000; return t + (p == add) + (ops[1].fn == mul) * 2 + (vp == (void *)add) * 4 + (int)(q(1) >> 33) * 8 + (p != gp) * 16; }",

@@ -80,6 +80,10 @@ type module struct {
 	tbl     uint32 // the __indirect_function_table symbol, when imported
 
 	calls []callSite
+
+	// The first compiler-rt name the generated code calls that this unit
+	// declares with another wasm type (libFunc).
+	libClash string
 }
 
 type funcSym struct {
@@ -247,6 +251,9 @@ func CompileLimits(ast *cc.AST, file string, lim Limits) (obj []byte, err error)
 			return nil, err
 		}
 	}
+	if err := m.checkLibClash(); err != nil {
+		return nil, err
+	}
 	m.finish()
 	return m.o.Encode(), nil
 }
@@ -284,6 +291,32 @@ func linkFlags(d *cc.Declarator) uint32 {
 	return wasm.SymHidden // clang's default visibility for a static link
 }
 
+// checkMain refuses the main clang refuses at compile time, with its
+// diagnostics (probed: clang 23.1.4): the first parameter is an int, the
+// second and third a char **, and there are at most three.
+func checkMain(d *cc.Declarator, ft *cc.FunctionType) error {
+	ps := params(ft)
+	if len(ps) > 3 {
+		return unsupported(d, "too many parameters to 'main': must be 0 or 3 or fewer")
+	}
+	isCharPP := func(t cc.Type) bool {
+		p, ok := t.(*cc.PointerType)
+		if !ok {
+			return false
+		}
+		q, ok := p.Elem().(*cc.PointerType)
+		return ok && q.Elem().Kind() == cc.Char
+	}
+	what := []string{"first parameter of 'main' (argument count) must be of type 'int'", "second parameter of 'main' (argument vector) must be of type 'char **'", "third parameter of 'main' (environment) must be of type 'char **'"}
+	for i, p := range ps {
+		t := p.Type()
+		if i == 0 && t.Kind() != cc.Int || i > 0 && !isCharPP(t) {
+			return unsupported(d, what[i])
+		}
+	}
+	return nil
+}
+
 // declareFunction gives a definition its place and symbol before any body
 // is compiled, so calls may come before the definition.
 func (m *module) declareFunction(fd *cc.FunctionDefinition) error {
@@ -297,25 +330,37 @@ func (m *module) declareFunction(fd *cc.FunctionDefinition) error {
 	if err != nil {
 		return err
 	}
+	if fd.DeclarationList != nil {
+		sg = knrPromote(sg)
+	}
 	name := d.Name()
 	if f := m.funcs[name]; f != nil && f.defined {
 		return unsupported(d, "function defined twice")
 	}
+	if name == "main" {
+		if err := checkMain(d, ft); err != nil {
+			return err
+		}
+	}
 	symName := name
-	if name == "main" && len(sg.params) != 0 {
+	if name == "main" && len(sg.params) == 2 && !sg.variadic && sg.params[0].s.vt == wasm.I32 && !sg.params[0].s.ptr && sg.params[1].s.ptr {
 		// int main(int argc, char *argv[]) is the symbol __main_argc_argv
 		// (BasicCABI.md, "User entrypoint"), and clang emits no `main`:
 		// wasi-libc's __main_void calls it with the arguments.
-		if len(sg.params) != 2 || sg.variadic || sg.params[0].s.vt != wasm.I32 || sg.params[0].s.ptr || !sg.params[1].s.ptr {
-			return unsupported(d, "main with parameters other than (int, char **)")
-		}
+		//
+		// Any other main that takes parameters, main(int) or main(int,
+		// char **, char **), stays a plain `main` as clang emits it (probed:
+		// .functype main (i32, i32, i32)). Nothing calls it: crt1's
+		// __main_void calls __main_argc_argv, which no one defines, and
+		// wasm-ld makes that an `unreachable` stub, so the program traps as
+		// clang's does (gcc torture alias-4.c, main (int argc)).
 		symName = "__main_argc_argv"
 	}
 	m.o.Funcs = append(m.o.Funcs, wasm.Func{Type: m.wasmType(sg)})
 	f := &funcSym{defined: true, pos: len(m.o.Funcs) - 1, sig: sg}
 	f.sym = m.symbol(wasm.Symbol{Kind: wasm.SymFunction, Flags: linkFlags(d), Name: symName})
 	m.funcs[name] = f
-	if symName == "main" {
+	if symName == "main" && len(sg.params) == 0 && !sg.variadic {
 		// wasi-libc's crt1.o calls __main_void for a main that takes no
 		// arguments; clang defines it on the same function.
 		alias := *f
@@ -338,6 +383,12 @@ func (m *module) callee(n cc.Node, name string, d *cc.Declarator) (*funcSym, err
 	if f := m.funcs[name]; f != nil {
 		return f, nil
 	}
+	return m.importDeclared(name, name, n, d)
+}
+
+// importDeclared imports env.name, under the key of m.funcs, with the
+// signature of d's declaration.
+func (m *module) importDeclared(key, name string, n cc.Node, d *cc.Declarator) (*funcSym, error) {
 	ft, ok := d.Type().(*cc.FunctionType)
 	if !ok {
 		return nil, unsupported(n, "call of a non-function")
@@ -346,16 +397,62 @@ func (m *module) callee(n cc.Node, name string, d *cc.Declarator) (*funcSym, err
 	if err != nil {
 		return nil, err
 	}
-	return m.importFunc(name, sg), nil
+	return m.importFuncAs(key, name, sg), nil
+}
+
+// libFunc is the function the generated code calls under the compiler-rt name
+// name, whose signature is sg: the import, made once. A function of this unit
+// that has the name with another wasm type (`int __addtf3();`) cannot be the
+// callee, and the compilation is refused (checkLibClash) instead of emitting
+// a call that does not validate.
+func (m *module) libFunc(name string, sg sig) *funcSym {
+	f := m.funcs[name]
+	if f == nil {
+		return m.importFunc(name, sg)
+	}
+	if m.wasmType(f.sig) != m.wasmType(sg) && m.libClash == "" {
+		m.libClash = name
+	}
+	return f
+}
+
+// checkLibClash refuses a unit that declares or defines a compiler-rt routine
+// the generated code calls, with another type than the routine's.
+func (m *module) checkLibClash() error {
+	if m.libClash == "" {
+		return nil
+	}
+	return &Unsupported{Pos: m.libClash, What: "declaration of '" + m.libClash + "' with another type than the compiler-rt routine the generated code calls"}
 }
 
 // importFunc imports env.name with the given signature.
 func (m *module) importFunc(name string, sg sig) *funcSym {
+	return m.importFuncAs(name, name, sg)
+}
+
+// importFuncAs imports env.name under the key of m.funcs; a key that is not
+// an identifier keeps the import apart from a function of this unit that has
+// the same name.
+func (m *module) importFuncAs(key, name string, sg sig) *funcSym {
 	m.o.Imports = append(m.o.Imports, wasm.Import{Name: name, Type: m.wasmType(sg)})
 	f := &funcSym{pos: len(m.o.Imports) - 1, sig: sg}
 	f.sym = m.symbol(wasm.Symbol{Kind: wasm.SymFunction, Flags: wasm.SymUndefined})
-	m.funcs[name] = f
+	m.funcs[key] = f
 	return f
+}
+
+// libraryShadowed returns the import of the library function name, which a
+// call of its __builtin_ spelling reaches, when this unit defines a static
+// function of that name: clang calls the library's, not the static one (gcc
+// torture 921007-1.c). It is nil when the unit defines no such function.
+func (m *module) libraryShadowed(n cc.Node, name string, d *cc.Declarator) (*funcSym, error) {
+	if def := m.defs[name]; def == nil || def.Linkage() != cc.Internal {
+		return nil, nil
+	}
+	if f := m.funcs["lib:"+name]; f != nil {
+		return f, nil
+	}
+	return m.importDeclared("lib:"+name, name, n, d)
 }
 
 // declaration handles a file-scope declaration: typedefs and prototypes

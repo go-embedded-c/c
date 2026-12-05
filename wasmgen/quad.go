@@ -48,10 +48,7 @@ var (
 
 // libcall calls the compiler-rt routine name, importing it once.
 func (g *fgen) libcall(name string, ps []scalar, r *scalar) {
-	f := g.m.funcs[name]
-	if f == nil {
-		f = g.m.importFunc(name, scalarSig(ps, r))
-	}
+	f := g.m.libFunc(name, scalarSig(ps, r))
 	g.op(opCall)
 	g.cur.calls = append(g.cur.calls, callSite{offset: uint32(len(g.cur.code)), callee: f})
 	g.reloc(wasm.RelocFunctionIndexLEB, f.sym)

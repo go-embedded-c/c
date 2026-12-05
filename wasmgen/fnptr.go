@@ -101,12 +101,17 @@ func (g *fgen) indirectCall(x *cc.PostfixExpression, callee cc.ExpressionNode, a
 	if !ok {
 		return unsupported(x, "call of "+typeName(e.Type()))
 	}
-	if unprototyped(ft) && len(args) > 0 {
-		return unsupported(x, "call through a pointer to a function without a prototype")
-	}
 	sg, err := signature(x, ft)
 	if err != nil {
 		return err
+	}
+	if unprototyped(ft) && len(args) > 0 {
+		// The call's signature is its arguments', promoted (C17 6.5.2.2p6),
+		// and the declared result, as clang's: a pointee of another
+		// signature traps in call_indirect (gcc torture pr67037.c).
+		if sg, err = argumentSig(x, sg, args); err != nil {
+			return err
+		}
 	}
 	// The pointer first, as clang evaluates it, then the arguments.
 	from, err := g.rvalue(e)
@@ -119,7 +124,7 @@ func (g *fgen) indirectCall(x *cc.PostfixExpression, callee cc.ExpressionNode, a
 	g.uleb(uint64(fp))
 	typ := g.m.wasmType(sg)
 	tbl := g.m.table()
-	return g.emitCall(x, &sg, args, nil, slot, func() {
+	return g.emitCall(x, &sg, args, nil, 0, slot, func() {
 		g.op(opLocalGet)
 		g.uleb(uint64(fp))
 		g.op(opCallIndirect)

@@ -1128,24 +1128,28 @@ func (g *fgen) callAgg(x *cc.PostfixExpression, slot *int64) error {
 	if ok, err := g.builtin(x, d.Name(), args); ok {
 		return err
 	}
-	f, err := g.calleeFor(x, d)
+	f, err := g.unprototypedImport(x, d, args)
 	if err != nil {
 		return err
 	}
-	var extra []cc.ExpressionNode // evaluated for their effects only
-	if ft, ok := d.Type().(*cc.FunctionType); ok && unprototyped(ft) && len(f.params) == 0 && len(args) > 0 {
-		// `x(){…}` called as x(0): C leaves it undefined; clang calls a
-		// wrapper that drops the extra arguments (WebAssemblyFixFunction-
-		// Bitcasts.cpp, createWrapper). cc/v4 gives a K&R definition
-		// `f(a) int a;` its parameters, so only `()` gets here. For a
-		// function of another unit, the call's arguments are its signature,
-		// which is not done yet.
-		if !f.defined {
-			return unsupported(x, "call with arguments of a function declared without them in another unit")
+	if f == nil {
+		if f, err = g.calleeFor(x, d); err != nil {
+			return err
 		}
-		args, extra = nil, args
 	}
-	return g.emitCall(x, &f.sig, args, extra, slot, func() {
+	var extra []cc.ExpressionNode // evaluated for their effects only
+	var fill int                  // trailing parameters given zero
+	if f.defined && !f.variadic && len(args) != len(f.params) {
+		// `x(){…}` called as x(0), `y(a, b)` as y(1): C leaves it undefined
+		// (C17 6.5.2.2p6); clang calls a wrapper that drops the extra
+		// arguments and gives the missing ones an undefined (poison) value,
+		// for which we pass zero (WebAssemblyFixFunctionBitcasts.cpp,
+		// createWrapper).
+		if args, extra, fill, err = fitArguments(x, &f.sig, args); err != nil {
+			return err
+		}
+	}
+	return g.emitCall(x, &f.sig, args, extra, fill, slot, func() {
 		g.op(opCall)
 		g.cur.calls = append(g.cur.calls, callSite{offset: uint32(len(g.cur.code)), callee: f})
 		g.reloc(wasm.RelocFunctionIndexLEB, f.sym)
@@ -1155,8 +1159,10 @@ func (g *fgen) callAgg(x *cc.PostfixExpression, slot *int64) error {
 // emitCall compiles the arguments of a call of signature f, the call itself
 // (emit), and the use of its result. extra arguments are evaluated for their
 // effects only.
-func (g *fgen) emitCall(x *cc.PostfixExpression, f *sig, args, extra []cc.ExpressionNode, slot *int64, emit func()) error {
-	if len(args) < len(f.params) || !f.variadic && len(args) != len(f.params) {
+func (g *fgen) emitCall(x *cc.PostfixExpression, f *sig, args, extra []cc.ExpressionNode, fill int, slot *int64, emit func()) error {
+	// fill trailing parameters, all passed directly (fitArguments), have no
+	// argument: they are given zero.
+	if len(args)+fill < len(f.params) || !f.variadic && len(args)+fill != len(f.params) {
 		return unsupported(x, "call with a different number of arguments than parameters")
 	}
 	var result int64
@@ -1165,7 +1171,7 @@ func (g *fgen) emitCall(x *cc.PostfixExpression, f *sig, args, extra []cc.Expres
 		result = g.frameSlot(f.sret.Size(), f.sret.Align())
 		g.slotAddress(result)
 	}
-	for i, a := range args[:len(f.params)] {
+	for i, a := range args[:min(len(args), len(f.params))] {
 		p := f.params[i]
 		switch {
 		case p.pass == passIgnored:
@@ -1201,6 +1207,9 @@ func (g *fgen) emitCall(x *cc.PostfixExpression, f *sig, args, extra []cc.Expres
 				return err
 			}
 		}
+	}
+	for i := range fill {
+		g.zero(f.params[len(args)+i].s)
 	}
 	if f.variadic {
 		if err := g.varargs(args[len(f.params):]); err != nil {
@@ -1316,6 +1325,9 @@ func (g *fgen) calleeFor(n cc.Node, d *cc.Declarator) (*funcSym, error) {
 			return nil, unsupported(n, "builtin "+name)
 		}
 		name = lib
+		if f, err := g.m.libraryShadowed(n, name, d); f != nil || err != nil {
+			return f, err
+		}
 	} else if lib, ok := strings.CutPrefix(name, "__builtin_"); ok {
 		// A builtin cc/v4 does not declare (__builtin_return_address) is
 		// implicitly `int f()`; it is an intrinsic, not a library call,
