@@ -34,6 +34,10 @@ func TestNullBased(t *testing.T) {
 		{"&((struct w *)(long)&(int){7})->a", false}, // cc/v4 values it 7
 		{"&((struct w *)0)->p[1]", false},            // indexes a loaded pointer
 		{"&((struct w *)0)->arr[1]", false},          // an array base, which cc/v4 does not fold
+		{"&((char *)0)[2]", true},
+		{"&((char *)0)[(long)&(int){7}]", false},   // an index cc/v4 values 7
+		{"&((char *)0)[(long)(int[1]){7}]", false}, // the same through an array
+		{"&((struct w *)0)[(long)&g].a", false},    // an index that is an address
 		{"g.p", false},
 		{"&(struct w *)0", false}, // the address of a cast, not an object
 	} {

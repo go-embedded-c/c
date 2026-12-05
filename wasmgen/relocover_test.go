@@ -47,6 +47,9 @@ func TestComplitAddressConstant(t *testing.T) {
 		"struct t { char c; int a[4]; };\nint o = (int)&((struct t *)0)[2].a;\nint main(void) { return o; }",
 		"struct t { char c; int a[4]; };\nint o = (int)&(*(struct t *)0).c;\nint main(void) { return o + 1; }",
 		"struct s { int a; int f; } v;\nlong o = (long)&((struct s *)&v)->f;\nint main(void) { return (struct s *)(o - 4) == &v; }",
+		"int main(void) { long o = (long)&((char *)0)[(long)&(int){7}]; return o != 7; }",
+		"struct u { int a; int b; int arr[2]; };\nint main(void) { long o = (long)&((struct u *)0)[(long)&(int){1}].b; return o != 20; }",
+		"struct u { int a; int b; int arr[2]; };\nint main(void) { long o = (long)&((struct u *)0)[1].b; return o; }",
 	} {
 		h.check(src)
 	}

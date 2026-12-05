@@ -91,7 +91,13 @@ func nullBased(p cc.ExpressionNode) bool {
 				// p[i] goes on to the pointer p; a[i] on an array and i[p]
 				// go on to an array object or an integer, which the next
 				// step refuses, as cc/v4 folds neither (value.go,
-				// PostfixExpression.eval)
+				// PostfixExpression.eval). The index must be a constant
+				// itself: ((char *)0)[(long)&(int){7}] is an address cc/v4
+				// values as 7. The index is another subtree than p, so
+				// the nodes are still visited once each.
+				if _, ok := intValue(x.ExpressionList); !ok {
+					return false
+				}
 				p, lvalue = x.PostfixExpression, false
 			default:
 				return false
