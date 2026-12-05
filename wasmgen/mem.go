@@ -710,6 +710,9 @@ func (m *module) staticComplit(x *cc.PostfixExpression) (uint32, error) {
 	if t.Size() > maxObject {
 		return 0, unsupported(x, "compound literal larger than the limit")
 	}
+	if err := m.room(x, t.Size()); err != nil {
+		return 0, err
+	}
 	name := fmt.Sprintf(".compoundliteral.%d", len(m.complits))
 	idx := m.addSegment(wasm.Segment{Name: ".data." + name, Align: alignLog2(max(t.Align(), 1)), Init: make([]byte, t.Size())})
 	ds := &dataSym{defined: true, seg: idx}

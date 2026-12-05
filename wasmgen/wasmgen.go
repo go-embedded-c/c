@@ -35,12 +35,24 @@ func unsupported(n cc.Node, what string) error {
 type Limits struct {
 	MaxFunctionBytes int // the largest function body (1 MiB when zero)
 	MaxDepth         int // the deepest expression nesting (1000 when zero)
+	// MaxModuleBytes bounds the function bodies and the data segments,
+	// alignment padding included, of the whole object: 256 MiB when zero,
+	// at most maxModuleBytes.
+	MaxModuleBytes int
 }
+
+// maxModuleBytes keeps every offset of the object, which the wasm object
+// format and Encode hold in 32 bits, far from wrapping.
+const maxModuleBytes = 1 << 31
 
 func (l Limits) withDefaults() Limits {
 	if l.MaxFunctionBytes == 0 {
 		l.MaxFunctionBytes = 1 << 20
 	}
+	if l.MaxModuleBytes == 0 {
+		l.MaxModuleBytes = 256 << 20
+	}
+	l.MaxModuleBytes = min(l.MaxModuleBytes, maxModuleBytes)
 	if l.MaxDepth == 0 {
 		l.MaxDepth = 1000
 	}
@@ -80,6 +92,10 @@ type module struct {
 	tbl     uint32 // the __indirect_function_table symbol, when imported
 
 	calls []callSite
+
+	// The bytes of the object so far, against MaxModuleBytes (room): the
+	// function bodies, and dataEnd, where the next data segment may start.
+	used, dataEnd int64
 
 	// The first compiler-rt name the generated code calls that this unit
 	// declares with another wasm type (libFunc).
@@ -253,6 +269,11 @@ func CompileLimits(ast *cc.AST, file string, lim Limits) (obj []byte, err error)
 	}
 	if err := m.checkLibClash(); err != nil {
 		return nil, err
+	}
+	// room checked each body and segment before it was built; the padding
+	// that aligns a segment is known only once it is placed.
+	if m.used > int64(m.lim.MaxModuleBytes) {
+		return nil, &Unsupported{Pos: file, What: moduleTooLarge}
 	}
 	m.finish()
 	return m.o.Encode(), nil
@@ -513,6 +534,9 @@ func (m *module) object(d *cc.Declarator, id *cc.InitDeclarator) error {
 		}
 		return nil // another tentative definition
 	}
+	if err := m.room(d, size); err != nil {
+		return err
+	}
 	// The alignment includes an aligned attribute or _Alignas on d.
 	align := max(t.Align(), d.Alignas(), 1)
 	seg := wasm.Segment{Name: ".bss." + name, Align: alignLog2(align), Init: make([]byte, size)}
@@ -535,15 +559,31 @@ func (m *module) object(d *cc.Declarator, id *cc.InitDeclarator) error {
 	return nil
 }
 
-// addSegment places seg after the last one, at its alignment.
-func (m *module) addSegment(seg wasm.Segment) int {
-	var end uint32
-	if n := len(m.o.Segments); n != 0 {
-		last := m.o.Segments[n-1]
-		end = last.Offset + uint32(len(last.Init))
+const moduleTooLarge = "module larger than the limit"
+
+// room refuses, at n, size more bytes of the object when they would take
+// it past MaxModuleBytes. Each object and body is bounded on its own, but
+// not their number: "char a[1<<24];" is a few bytes of source and 16 MiB
+// of memory here, so the check comes before the bytes are allocated.
+func (m *module) room(n cc.Node, size int64) error {
+	if size > int64(m.lim.MaxModuleBytes)-m.used {
+		return unsupported(n, moduleTooLarge)
 	}
-	a := uint32(1) << seg.Align
-	seg.Offset = (end + a - 1) &^ (a - 1)
+	return nil
+}
+
+// addSegment places seg after the last one, at its alignment, and counts
+// its bytes and its padding. The offsets are computed in 64 bits: an
+// alignment past 2^32 is clamped there, beyond any limit, so a segment
+// after another one is refused by CompileLimits instead of wrapping to
+// offset 0. (A first segment sits at 0, aligned to anything.)
+func (m *module) addSegment(seg wasm.Segment) int {
+	a := int64(1) << min(seg.Align, 32)
+	off := (m.dataEnd + a - 1) &^ (a - 1)
+	end := off + int64(len(seg.Init))
+	m.used += end - m.dataEnd
+	m.dataEnd = end
+	seg.Offset = uint32(off)
 	m.o.Segments = append(m.o.Segments, seg)
 	return len(m.o.Segments) - 1
 }
@@ -610,6 +650,9 @@ func (m *module) staticLocal(fn string, d *cc.Declarator, id *cc.InitDeclarator)
 	}
 	if !storable(t) {
 		return unsupported(d, "static local of type "+typeName(t))
+	}
+	if err := m.room(d, size); err != nil {
+		return err
 	}
 	name := fn + "." + d.Name()
 	for i := 1; m.localNames[name]; i++ {
