@@ -13,7 +13,10 @@ import (
 // eval caches one value per node for two meanings, and &"X"[0] reports 88,
 // the value of "X"[0] (value.go, PostfixExpression.eval). A pointer
 // constant is taken only from an integer expression cast to the pointer
-// type, as in (char *)0.
+// type, as in (char *)0. The same distrust holds for an integer cast, at any
+// depth of a chain of casts, of an array, a function or such a pointer:
+// (int)&(int){7} and (long)(unsigned)&(int){7} report 7, the value of the
+// literal, where they are its address.
 func intValue(e cc.ExpressionNode) (int64, bool) {
 	if e.Type() != nil && e.Type().Kind() == cc.Ptr {
 		x, ok := strip(e).(*cc.CastExpression)
@@ -21,6 +24,16 @@ func intValue(e cc.ExpressionNode) (int64, bool) {
 			return 0, false
 		}
 		return intValue(x.CastExpression)
+	}
+	for x, ok := strip(e).(*cc.CastExpression); ok && x.Case == cc.CastExpressionCast; x, ok = strip(x.CastExpression).(*cc.CastExpression) {
+		switch x.CastExpression.Type().Kind() {
+		case cc.Ptr:
+			if _, ok := intValue(x.CastExpression); !ok {
+				return 0, false
+			}
+		case cc.Array, cc.Function:
+			return 0, false
+		}
 	}
 	switch v := e.Value().(type) {
 	case cc.Int64Value:

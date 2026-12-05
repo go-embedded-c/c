@@ -26,6 +26,21 @@ func TestOverriddenRelocation(t *testing.T) {
 	}
 }
 
+// TestComplitAddressConstant: the address of a compound literal cast to an
+// integer is an address, not the value of its first element, which cc/v4's
+// constant value reports for it.
+func TestComplitAddressConstant(t *testing.T) {
+	h := newHarness(t)
+	for _, src := range []string{
+		"int a[1] = {(int)&(int){0x5a5b5c5d}};\nint main(void) { return *(int *)a[0] == 0x5a5b5c5d; }",
+		"int a[1] = {(int)(char[4]){7}};\nint main(void) { return *(char *)a[0] == 7; }",
+		"long l = (long)(unsigned)&(int){3};\nint main(void) { return *(int *)l == 3; }",
+		"int z = (int)(char *)0;\nint main(void) { return z == 0; }",
+	} {
+		h.check(src)
+	}
+}
+
 // TestRelocationWalkIsLinear: replacing a leaf walks the shorter of its
 // bytes and the relocations, so 65536 pointers cost 65536 short walks; the
 // map alone would be 2^32 steps, minutes rather than the few hundred
