@@ -22,11 +22,10 @@ import (
 // that walked the rest again was exponential in the number of links.
 func intValue(e cc.ExpressionNode) (int64, bool) {
 	var val cc.ExpressionNode // the outermost link that is not a pointer
-	for n, top := e, true; ; top = false {
+	for n := e; ; {
+		// cc/v4 types a cast's operand after decay: an array or a function
+		// arrives here as a pointer, and is refused below like one
 		ptr := n.Type() != nil && n.Type().Kind() == cc.Ptr
-		if !top && (n.Type().Kind() == cc.Array || n.Type().Kind() == cc.Function) {
-			return 0, false
-		}
 		if !ptr && val == nil {
 			val = n
 		}
@@ -63,7 +62,11 @@ func nullBased(p cc.ExpressionNode) bool {
 			}
 			t := x.CastExpression.Type()
 			if t != nil && cc.IsIntegerType(t) {
-				return true
+				// the integer must be a constant itself: (long)&(int){7}
+				// is an address cc/v4 values as 7. intValue goes on down
+				// the operand, so the walk still visits each node once.
+				_, ok := intValue(x.CastExpression)
+				return ok
 			}
 			p = x.CastExpression
 		case *cc.UnaryExpression:

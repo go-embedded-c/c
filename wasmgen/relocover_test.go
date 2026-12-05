@@ -32,6 +32,12 @@ func TestOverriddenRelocation(t *testing.T) {
 func TestComplitAddressConstant(t *testing.T) {
 	h := newHarness(t)
 	for _, src := range []string{
+		"struct u { int a; int b; };\nlong o = (long)&((struct u *)(long)&(int){7})->b;\nint main(void) { return *(int *)(o - 4); }",
+		"struct u { int a; int b; };\nlong o = (long)&((struct u *)(long)&((struct u *)0)->b)->b;\nint main(void) { return o; }",
+		"struct u { int a; int arr[2]; } v = {1, {2, 3}};\nlong o = (long)((struct u *)&v)->arr;\nint main(void) { return *(int *)o; }",
+		"long l = (long)(int[2]){5, 6};\nint main(void) { return *(int *)l; }",
+		"long l = (long)\"AB\";\nint main(void) { return *(char *)l; }",
+		"static const int k[1] = {5};\nlong l = (long)k;\nint main(void) { return *(int *)l; }",
 		"int a[1] = {(int)&(int){0x5a5b5c5d}};\nint main(void) { return *(int *)a[0] == 0x5a5b5c5d; }",
 		"int a[1] = {(int)(char[4]){7}};\nint main(void) { return *(char *)a[0] == 7; }",
 		"long l = (long)(unsigned)&(int){3};\nint main(void) { return *(int *)l == 3; }",
@@ -54,22 +60,29 @@ func TestCastChainIsLinear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ast, err := f.Translate("t.c", []byte("int a = "+strings.Repeat("(int)(char *)", 2000)+"0;"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := wasmgen.Compile(ast, "t.c")
-		done <- err
-	}()
-	select {
-	case err := <-done:
+	// the second nests offsetof in the integer of a null-based address,
+	// where nullBased hands the integer back to intValue
+	for _, src := range []string{
+		"int a = " + strings.Repeat("(int)(char *)", 2000) + "0;",
+		"struct w { int a; };\nlong a = (long)" + strings.Repeat("&((struct w *)(long)", 2000) + "0" + strings.Repeat(")->a", 2000) + ";",
+	} {
+		ast, err := f.Translate("t.c", []byte(src))
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("2000 casts took more than 30 s: the walk is not linear")
+		done := make(chan error, 1)
+		go func() {
+			_, err := wasmgen.Compile(ast, "t.c")
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("2000 casts took more than 30 s: the walk is not linear")
+		}
 	}
 }
 
