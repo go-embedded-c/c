@@ -80,6 +80,7 @@ func TestMainSignatures(t *testing.T) {
 		{"int main(char **argv, int argc){ return 40; }", "first parameter of 'main' (argument count) must be of type 'int'"},
 		{"int main(unsigned argc, char **argv){ return argc + 40; }", "first parameter of 'main' (argument count) must be of type 'int'"},
 		{"int main(int argc, char **argv, int envp){ return 40; }", "third parameter of 'main' (environment) must be of type 'char **'"},
+		{"int main(int argc, char **argv, char **envp, char **more){ return 40; }", "too many parameters to 'main': must be 0 or 3 or fewer"},
 	} {
 		_, err := compile(t, h.front, tc.src)
 		var u *wasmgen.Unsupported
@@ -96,6 +97,35 @@ func TestMainSignatures(t *testing.T) {
 		"int main(argc, argv, envp) int argc; char **argv, **envp; { return argc + 40; }",
 	} {
 		h.check(src)
+	}
+}
+
+// TestLibClash: a unit that declares or defines a compiler-rt routine the
+// generated code calls (__addtf3 for long double +, __multi3 for __int128 *)
+// with another type is refused, in either order of the user's call and the
+// generated one, never compiled to a call that does not validate.
+func TestLibClash(t *testing.T) {
+	f, err := cparse.New("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ld = "long double h(long double a){ return a + a; }"
+	const i128 = "__int128 h(__int128 a){ return a * a; }"
+	for _, src := range []string{
+		"int __addtf3(); int g(void){ return __addtf3(1); } " + ld,
+		ld + " int __addtf3(); int g(void){ return __addtf3(1); }",
+		"int __addtf3(int); int g(void){ return __addtf3(1); } " + ld,
+		"int __addtf3(int a){ return a; } " + ld,
+		ld + " int __addtf3(int a){ return a; }",
+		"int __multi3(); int g(void){ return __multi3(1); } " + i128,
+		i128 + " int __multi3(); int g(void){ return __multi3(1); }",
+		"int __multi3(int a){ return a; } " + i128,
+	} {
+		_, err := compile(t, f, src)
+		var u *wasmgen.Unsupported
+		if !errors.As(err, &u) {
+			t.Errorf("%q: %v, want unsupported", src, err)
+		}
 	}
 }
 

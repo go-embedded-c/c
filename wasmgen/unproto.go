@@ -88,9 +88,6 @@ func knrPromote(sg sig) sig {
 // declaredScalar is the wasm value of the parameter p as its function sees it,
 // after the prologue: p.s except for an old-style parameter that is promoted.
 func declaredScalar(p param) scalar {
-	if p.pass != passDirect || isAggregate(p.t) {
-		return p.s
-	}
 	if pass, s, ok := abiOf(p.t); ok && pass == passDirect {
 		return s
 	}

@@ -80,6 +80,10 @@ type module struct {
 	tbl     uint32 // the __indirect_function_table symbol, when imported
 
 	calls []callSite
+
+	// The first compiler-rt name the generated code calls that this unit
+	// declares with another wasm type (libFunc).
+	libClash string
 }
 
 type funcSym struct {
@@ -247,6 +251,9 @@ func CompileLimits(ast *cc.AST, file string, lim Limits) (obj []byte, err error)
 			return nil, err
 		}
 	}
+	if err := m.checkLibClash(); err != nil {
+		return nil, err
+	}
 	m.finish()
 	return m.o.Encode(), nil
 }
@@ -391,6 +398,31 @@ func (m *module) importDeclared(key, name string, n cc.Node, d *cc.Declarator) (
 		return nil, err
 	}
 	return m.importFuncAs(key, name, sg), nil
+}
+
+// libFunc is the function the generated code calls under the compiler-rt name
+// name, whose signature is sg: the import, made once. A function of this unit
+// that has the name with another wasm type (`int __addtf3();`) cannot be the
+// callee, and the compilation is refused (checkLibClash) instead of emitting
+// a call that does not validate.
+func (m *module) libFunc(name string, sg sig) *funcSym {
+	f := m.funcs[name]
+	if f == nil {
+		return m.importFunc(name, sg)
+	}
+	if m.wasmType(f.sig) != m.wasmType(sg) && m.libClash == "" {
+		m.libClash = name
+	}
+	return f
+}
+
+// checkLibClash refuses a unit that declares or defines a compiler-rt routine
+// the generated code calls, with another type than the routine's.
+func (m *module) checkLibClash() error {
+	if m.libClash == "" {
+		return nil
+	}
+	return &Unsupported{Pos: m.libClash, What: "declaration of '" + m.libClash + "' with another type than the compiler-rt routine the generated code calls"}
 }
 
 // importFunc imports env.name with the given signature.

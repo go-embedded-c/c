@@ -476,10 +476,7 @@ func (g *fgen) overflow(x *cc.PostfixExpression, b string, args []cc.ExpressionN
 			get(lo[i])
 			get(hi[i])
 		}
-		f := g.m.funcs["__multi3"]
-		if f == nil {
-			f = g.m.importFunc("__multi3", scalarSig([]scalar{u32, u64, u64, u64, u64}, nil))
-		}
+		f := g.m.libFunc("__multi3", scalarSig([]scalar{u32, u64, u64, u64, u64}, nil))
 		g.op(opCall)
 		g.cur.calls = append(g.cur.calls, callSite{offset: uint32(len(g.cur.code)), callee: f})
 		g.reloc(wasm.RelocFunctionIndexLEB, f.sym)
