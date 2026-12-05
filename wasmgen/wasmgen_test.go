@@ -293,22 +293,31 @@ func TestIrreducibleBound(t *testing.T) {
 	}
 }
 
-// TestCompileSeeds: every seed of FuzzCompile reaches the generator and is
-// compiled. The fuzz target skips what the front end or the generator
-// refuses, so a seed that stopped compiling would protect nothing, silently.
+// TestCompileSeeds: every seed of FuzzCompile reaches the generator, is
+// compiled, and is a valid module. The fuzz target skips what the front end
+// or the generator refuses, so a seed that stopped compiling would protect
+// nothing, silently.
 func TestCompileSeeds(t *testing.T) {
 	front, err := cparse.New("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctx := context.Background()
+	rt := wazero.NewRuntime(ctx)
+	defer rt.Close(ctx)
 	for _, s := range compileSeeds {
 		ast, err := front.Translate("t.c", []byte(s))
 		if err != nil {
 			t.Errorf("%q: front end: %v", s, err)
 			continue
 		}
-		if _, err := wasmgen.Compile(ast, "t.c"); err != nil {
+		obj, err := wasmgen.Compile(ast, "t.c")
+		if err != nil {
 			t.Errorf("%q: %v", s, err)
+			continue
+		}
+		if _, err := rt.CompileModule(ctx, obj); err != nil {
+			t.Errorf("%q: invalid module: %v", s, err)
 		}
 	}
 }
@@ -332,6 +341,11 @@ var compileSeeds = []string{
 	"void abort(void); static int s = -2; int main(void) { s <<= 3; exit(s); abort(); }",
 	"long long v(int n, ...) { __builtin_va_list ap; long long t = 0; __builtin_va_start(ap, n); while (n--) t += __builtin_va_arg(ap, long long); __builtin_va_end(ap); return t; } int main(void) { return v(2, 1LL, 2LL) + v(0); }",
 	"struct P { int a; long long b; } g = {1, 2}; union U { char c; } u; struct P f(struct P p, union U v) { p.a += v.c; return p; } int main(void) { struct P q = f(g, u), *r = &q; return (q = g).a + r->b; }",
+	// Callees that are not function 0 and do not share its type, called
+	// directly and through a pointer: the object validates only when each
+	// relocated index holds its target.
+	"int g(double, long long); int main(void) { int (*p)(double, long long) = g; return g(1.0, 2) + (p ? p(3.0, 4) : 0); } int g(double d, long long n) { return (int)d + (int)n; }",
+	"void h(float); int main(void) { h(1.5f); return 0; } void h(float x) { (void)x; }",
 }
 
 // FuzzCompile: the generator is fed the AST of untrusted text. It may

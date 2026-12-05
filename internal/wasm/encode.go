@@ -167,6 +167,11 @@ func (o *Object) Encode() []byte {
 		entry = appendLocals(entry, f.Locals)
 		bodyAt := len(entry)
 		entry = append(entry, f.Body...)
+		for _, r := range f.Relocs {
+			if v, ok := o.relocTarget(r); ok && uint64(r.Offset)+5 <= uint64(len(f.Body)) {
+				PutPaddedULEB(entry[bodyAt+int(r.Offset):], v)
+			}
+		}
 		entry = append(entry, 0x0b) // end
 		code = AppendULEB(code, uint64(len(entry)))
 		base := uint32(len(code) + bodyAt)
@@ -249,6 +254,33 @@ func (o *Object) Encode() []byte {
 		b = appendCustom(b, "reloc.DATA", encodeRelocs(dataSection, dataRelocs))
 	}
 	return b
+}
+
+// relocTarget is the value an index relocation stands for in this object:
+// the symbol's function, global or table index, or the type index itself.
+// Encode writes it into the immediate, as clang does, so that the object
+// is a module a validator checks against the real callee, global and type
+// rather than against index 0; the linker overwrites it. Address
+// relocations are not index-typed and keep their placeholder.
+func (o *Object) relocTarget(r Reloc) (uint32, bool) {
+	if r.Type == RelocTypeIndexLEB {
+		return r.Symbol, true
+	}
+	var kind SymKind
+	switch r.Type {
+	case RelocFunctionIndexLEB:
+		kind = SymFunction
+	case RelocGlobalIndexLEB:
+		kind = SymGlobal
+	case RelocTableNumberLEB:
+		kind = SymTable
+	default:
+		return 0, false
+	}
+	if uint64(r.Symbol) >= uint64(len(o.Symbols)) || o.Symbols[r.Symbol].Kind != kind {
+		return 0, false
+	}
+	return o.Symbols[r.Symbol].Index, true
 }
 
 func encodeRelocs(section int, relocs []Reloc) []byte {
