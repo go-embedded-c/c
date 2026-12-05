@@ -2,6 +2,7 @@ package wasmgen_test
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 
@@ -38,7 +39,7 @@ func TestModuleLimit(t *testing.T) {
 		{"char y;\n_Alignas(1048576) char x;", mib, "t.c"},
 		{"char y;\n_Alignas(1048576) char x;", mib + 1, ""},
 		// An alignment past 2^32 cannot wrap the offset back to 0.
-		{"char y;\n_Alignas(8589934592) char x;", 1 << 40, "t.c"},
+		{"char y;\n_Alignas(8589934592) char x;", math.MaxInt, "t.c"},
 	} {
 		ast, err := f.Translate("t.c", []byte(tc.src))
 		if err != nil {

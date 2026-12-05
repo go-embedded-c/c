@@ -165,8 +165,8 @@ wasm32-wasip1 and clang's own C headers, at the oracle's pinned revisions.
 **Security.** A cell is untrusted text. `Limits` bound it: 1 MiB of source,
 256 levels of brackets, 65 536 tokens of macro expansion. The last limit stops
 expansion bombs in well under a second (`TestExpansionBombsRefused`). The code
-generator's `wasmgen.Limits` refuse a function body over 1 MiB, a static object
-over 16 MiB and an object file over 256 MiB in all, before allocating them
+generator's `wasmgen.Limits` refuse a function body over 1 MiB and a static
+object over 16 MiB before allocating it, and an object file over 256 MiB in all
 (`TestModuleLimit`). A cell cannot read the host file system, by two independent layers:
 
 - `cell` refuses before the front end runs: only literal includes of embedded

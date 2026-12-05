@@ -42,8 +42,9 @@ type Limits struct {
 }
 
 // maxModuleBytes keeps every offset of the object, which the wasm object
-// format and Encode hold in 32 bits, far from wrapping.
-const maxModuleBytes = 1 << 31
+// format and Encode hold in 32 bits, far from wrapping, and every data offset
+// a valid i32.const. It fits int on 32-bit platforms too.
+const maxModuleBytes = 1<<31 - 1
 
 func (l Limits) withDefaults() Limits {
 	if l.MaxFunctionBytes == 0 {
