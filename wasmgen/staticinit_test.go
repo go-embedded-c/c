@@ -53,7 +53,7 @@ func TestStaticInitBounds(t *testing.T) {
 					t.Errorf("%q in %d bytes: wrote outside the storage: %v", tc.src, tc.size, r)
 				}
 			}()
-			return m.staticInit(id.Initializer, seg)
+			return m.staticInit(seg, id.Initializer)
 		}()
 		var u *Unsupported
 		if tc.ok && err != nil {

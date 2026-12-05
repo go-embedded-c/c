@@ -3,7 +3,9 @@ package wasmgen
 import (
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/go-embedded-c/c/internal/cc"
@@ -19,13 +21,97 @@ import (
 // (top) and the new one in another (fp); every return restores top. An
 // object's address is fp plus its offset.
 
-// staticInit writes the initialiser of a static object into seg: constants
-// as bytes, addresses as R_WASM_MEMORY_ADDR_I32 relocations. cc/v4 gives
-// every leaf its offset from the start of the object.
-func (m *module) staticInit(in *cc.Initializer, seg *wasm.Segment) error {
+// staticInit writes the initialisers ins of a static object into seg, in
+// order: constants as bytes, addresses as R_WASM_MEMORY_ADDR_I32 and
+// R_WASM_TABLE_INDEX_I32 relocations. cc/v4 gives every leaf its offset
+// from the start of the object.
+func (m *module) staticInit(seg *wasm.Segment, ins ...*cc.Initializer) error {
+	w := &segInit{seg: seg, relocs: make(map[uint32]wasm.Reloc, len(seg.Relocs))}
+	for _, r := range seg.Relocs {
+		w.relocs[r.Offset] = r
+	}
+	var err error
+	for _, in := range ins {
+		if err = m.staticLeaves(in, w); err != nil {
+			break
+		}
+	}
+	// In offset order, as wasm-ld requires ("relocations not in offset
+	// order").
+	seg.Relocs = seg.Relocs[:0]
+	for _, off := range slices.Sorted(maps.Keys(w.relocs)) {
+		seg.Relocs = append(seg.Relocs, w.relocs[off])
+	}
+	return err
+}
+
+// initializers returns the initialisers of a braced list, in order.
+func initializers(l *cc.InitializerList) []*cc.Initializer {
+	var ins []*cc.Initializer
+	for ; l != nil; l = l.InitializerList {
+		ins = append(ins, l.Initializer)
+	}
+	return ins
+}
+
+// segInit is a segment being initialised and its relocations by offset.
+// A later designator for the same subobject overrides the earlier one
+// (C11 6.7.9p19), an address as well as a number: every leaf removes the
+// relocations its bytes overlap before it writes, so at most one is left
+// per address slot and none under a number ({[0] = &x, [0] = 0} kept the
+// relocation of &x, and two of [0 ... 3] = &x two per slot, which wasm-ld
+// refuses).
+type segInit struct {
+	seg    *wasm.Segment
+	relocs map[uint32]wasm.Reloc
+}
+
+// relocBytes bounds the encoding of one data relocation: its type byte
+// and three LEB128 of at most 5 bytes. MaxModuleBytes counts it, since
+// "int *p[N] = {[0 ... N-1] = &x}" is a relocation per element; repeated,
+// 1 MiB of object had 78 MB of them.
+const relocBytes = 16
+
+// unreloc removes the relocations whose 4-byte slot overlaps [off,
+// off+size), walking the shorter of the range and the map: the work is at
+// most that of writing the bytes.
+func (m *module) unreloc(w *segInit, off, size int64) {
+	lo, hi := max(off-3, 0), off+size // the slots that start in [lo, hi)
+	if hi-lo <= int64(len(w.relocs)) {
+		for at := lo; at < hi; at++ {
+			if _, ok := w.relocs[uint32(at)]; ok {
+				delete(w.relocs, uint32(at))
+				m.used -= relocBytes
+			}
+		}
+		return
+	}
+	for at := range w.relocs {
+		if int64(at) >= lo && int64(at) < hi {
+			delete(w.relocs, at)
+			m.used -= relocBytes
+		}
+	}
+}
+
+// reloc stores r for the 4-byte address at r.Offset, counted in the
+// object, after unreloc has removed what the slot overlapped.
+func (m *module) reloc(n cc.Node, w *segInit, r wasm.Reloc) error {
+	if err := m.room(n, relocBytes); err != nil {
+		return err
+	}
+	clear(w.seg.Init[r.Offset : r.Offset+4])
+	w.relocs[r.Offset] = r
+	m.used += relocBytes
+	return nil
+}
+
+// staticLeaves writes the leaves of in through w.
+func (m *module) staticLeaves(in *cc.Initializer, w *segInit) error {
+	seg := w.seg
 	if in.AssignmentExpression == nil {
 		for l := in.InitializerList; l != nil; l = l.InitializerList {
-			if err := m.staticInit(l.Initializer, seg); err != nil {
+			if err := m.staticLeaves(l.Initializer, w); err != nil {
 				return err
 			}
 		}
@@ -44,6 +130,7 @@ func (m *module) staticInit(in *cc.Initializer, seg *wasm.Segment) error {
 		if off < 0 || off > int64(len(seg.Init))-u.bytes {
 			return unsupported(in, "initializer outside its object")
 		}
+		m.unreloc(w, off, u.bytes)
 		staticBitfield(seg.Init, off, u, v)
 		return nil
 	}
@@ -56,7 +143,7 @@ func (m *module) staticInit(in *cc.Initializer, seg *wasm.Segment) error {
 		if at < 0 || at > int64(len(seg.Init))-t.Size() {
 			return unsupported(in, "initializer outside its object")
 		}
-		if err := m.staticValue(e, t, seg, at); err != nil {
+		if err := m.staticValue(e, t, w, at); err != nil {
 			return err
 		}
 	}
@@ -84,8 +171,11 @@ func bitfieldLeaf(in *cc.Initializer) bool {
 	return f != nil && f.IsBitfield()
 }
 
-// staticValue writes the value of e, of type t, at off in seg.
-func (m *module) staticValue(e cc.ExpressionNode, t cc.Type, seg *wasm.Segment, off int64) error {
+// staticValue writes the value of e, of type t, at off in w, over what an
+// earlier initialiser wrote there.
+func (m *module) staticValue(e cc.ExpressionNode, t cc.Type, w *segInit, off int64) error {
+	seg := w.seg
+	m.unreloc(w, off, t.Size())
 	if a, ok := t.(*cc.ArrayType); ok {
 		// wchar_t s[N] = L"…": the literal's elements, then zeros.
 		if b, ok := wideBytes(e); ok {
@@ -161,10 +251,8 @@ func (m *module) staticValue(e cc.ExpressionNode, t cc.Type, seg *wasm.Segment, 
 			return unsupported(e, "non-constant initializer")
 		}
 		tmp := wasm.Segment{Init: make([]byte, t.Size())}
-		for l := x.InitializerList; l != nil; l = l.InitializerList {
-			if err := m.staticInit(l.Initializer, &tmp); err != nil {
-				return err
-			}
+		if err := m.staticInit(&tmp, initializers(x.InitializerList)...); err != nil {
+			return err
 		}
 		copy(seg.Init[off:off+t.Size()], tmp.Init)
 		return nil
@@ -189,8 +277,7 @@ func (m *module) staticValue(e cc.ExpressionNode, t cc.Type, seg *wasm.Segment, 
 			if err != nil {
 				return err
 			}
-			seg.Relocs = append(seg.Relocs, wasm.Reloc{Type: wasm.RelocTableIndexI32, Offset: uint32(off), Symbol: sym})
-			return nil
+			return m.reloc(e, w, wasm.Reloc{Type: wasm.RelocTableIndexI32, Offset: uint32(off), Symbol: sym})
 		}
 	}
 	if v, ok := m.labelConst(e); ok {
@@ -222,8 +309,7 @@ func (m *module) staticValue(e cc.ExpressionNode, t cc.Type, seg *wasm.Segment, 
 	if err != nil {
 		return err
 	}
-	seg.Relocs = append(seg.Relocs, wasm.Reloc{Type: wasm.RelocMemoryAddrI32, Offset: uint32(off), Symbol: sym, Addend: int32(addend)})
-	return nil
+	return m.reloc(e, w, wasm.Reloc{Type: wasm.RelocMemoryAddrI32, Offset: uint32(off), Symbol: sym, Addend: int32(addend)})
 }
 
 // stringValue returns the bytes of a string literal expression.
@@ -718,10 +804,8 @@ func (m *module) staticComplit(x *cc.PostfixExpression) (uint32, error) {
 	ds := &dataSym{defined: true, seg: idx}
 	ds.sym = m.symbol(wasm.Symbol{Kind: wasm.SymData, Flags: wasm.SymBindingLocal, Name: name, Index: uint32(idx), Size: uint32(t.Size())})
 	m.complits[x] = ds
-	for l := x.InitializerList; l != nil; l = l.InitializerList {
-		if err := m.initSegment(idx, l.Initializer); err != nil {
-			return 0, err
-		}
+	if err := m.initSegment(idx, initializers(x.InitializerList)...); err != nil {
+		return 0, err
 	}
 	return ds.sym, nil
 }

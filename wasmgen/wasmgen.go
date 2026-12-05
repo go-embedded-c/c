@@ -530,6 +530,7 @@ func (m *module) object(d *cc.Declarator, id *cc.InitDeclarator) error {
 				return unsupported(d, "definition larger than its tentative one")
 			}
 			clear(seg.Init)
+			m.used -= relocBytes * int64(len(seg.Relocs))
 			seg.Relocs, seg.Name = nil, ".data."+name
 			return m.initSegment(prev.seg, id.Initializer)
 		}
@@ -543,7 +544,13 @@ func (m *module) object(d *cc.Declarator, id *cc.InitDeclarator) error {
 	seg := wasm.Segment{Name: ".bss." + name, Align: alignLog2(align), Init: make([]byte, size)}
 	if id.Case == cc.InitDeclaratorInit {
 		seg.Name = ".data." + name
-		if err := m.staticInit(id.Initializer, &seg); err != nil {
+		// The segment is placed after its initialiser, which may place
+		// others (a compound literal, a string): its bytes are reserved
+		// meanwhile, so that they count against what the initialiser adds.
+		m.used += size
+		err := m.staticInit(&seg, id.Initializer)
+		m.used -= size
+		if err != nil {
 			return err
 		}
 	}
@@ -679,9 +686,9 @@ func (m *module) staticLocal(fn string, d *cc.Declarator, id *cc.InitDeclarator)
 // which may move m.o.Segments, and a pointer into it would then write the
 // relocations to the old array (the static `{"foo" + 1}` of pr53084.c
 // read 0).
-func (m *module) initSegment(idx int, in *cc.Initializer) error {
+func (m *module) initSegment(idx int, ins ...*cc.Initializer) error {
 	seg := m.o.Segments[idx]
-	err := m.staticInit(in, &seg)
+	err := m.staticInit(&seg, ins...)
 	m.o.Segments[idx] = seg
 	return err
 }

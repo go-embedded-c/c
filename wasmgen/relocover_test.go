@@ -1,0 +1,72 @@
+package wasmgen_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/go-embedded-c/c/internal/cparse"
+	"github.com/go-embedded-c/c/wasmgen"
+)
+
+// TestOverriddenRelocation: a later designator for the same element replaces
+// the earlier one, a pointer by a number as well as by another pointer, and
+// leaves no relocation of the earlier one behind (C11 6.7.9p19).
+func TestOverriddenRelocation(t *testing.T) {
+	h := newHarness(t)
+	for _, src := range []string{
+		"int x, y; int *p[2] = {[0] = &x, [0] = &y};\nint main(void) { return (p[0] == &y) + 2 * (p[1] == 0); }",
+		"int x; int *p[2] = {[0] = &x, [0] = 0};\nint main(void) { return (p[0] == 0) + 2 * (p[1] == 0); }",
+		"int x; int *p[4] = {[0 ... 3] = &x, [0 ... 3] = &x, [1] = 0};\nint main(void) { return (p[0] == &x) + 2 * (p[1] == 0) + 4 * (p[3] == &x); }",
+		"void f(void) {} void g(void) {} void (*p[2])(void) = {[0] = f, [0] = g, [1] = f, [1] = 0};\nint main(void) { return (p[0] == g) + 2 * (p[1] == 0); }",
+		"int x; struct s { int *a; long b; } v = {.a = &x, .a = (int *)0};\nint main(void) { return v.a == 0; }",
+	} {
+		h.check(src)
+	}
+}
+
+// TestRelocationWalkIsLinear: replacing a leaf walks the shorter of its
+// bytes and the relocations, so 65536 pointers cost 65536 short walks; the
+// map alone would be 2^32 steps, minutes rather than the few hundred
+// milliseconds this takes, which leaves the bound room for a loaded host.
+func TestRelocationWalkIsLinear(t *testing.T) {
+	f, err := cparse.New("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast, err := f.Translate("t.c", []byte("int x;\nint *p[65536] = {[0 ... 65535] = &x};"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := wasmgen.Compile(ast, "t.c")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("65536 relocations took more than 30 s: the walk is quadratic")
+	}
+}
+
+// TestComplitInitializerRefused: the refusal of a compound literal's
+// initialiser reaches the caller, rather than an object holding zeros.
+func TestComplitInitializerRefused(t *testing.T) {
+	f, err := cparse.New("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast, err := f.Translate("t.c", []byte("int g;\nint *p = (int[1]){g};"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = wasmgen.Compile(ast, "t.c")
+	var u *wasmgen.Unsupported
+	if !errors.As(err, &u) || u.What != "non-constant initializer" {
+		t.Errorf("got %v, want the non-constant initializer refused", err)
+	}
+}

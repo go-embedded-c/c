@@ -38,6 +38,20 @@ func TestModuleLimit(t *testing.T) {
 		// The padding that aligns x after y.
 		{"char y;\n_Alignas(1048576) char x;", mib, "t.c"},
 		{"char y;\n_Alignas(1048576) char x;", mib + 1, ""},
+		// A relocation per element: 16 KiB of data and 16 bytes counted for
+		// each of the 4096 relocations, 64 KiB, which 80 KiB refuses where
+		// the initialiser is, the segment not placed yet.
+		{"int x;\nint *p[4096] = {[0 ... 4095] = &x};", 96 << 10, ""},
+		{"int x;\nint *p[4096] = {[0 ... 4095] = &x};", 80 << 10, "t.c:2:"},
+		// Overridden ones are not counted twice.
+		{"int x;\nint *p[4096] = {[0 ... 4095] = &x, [0 ... 4095] = &x};", 96 << 10, ""},
+		// A compound literal is refused before its initialiser runs, which
+		// would refuse it otherwise for g.
+		{"int g;\nchar *p = (char[65536]){g};", 1024, "t.c:2:"},
+		// A nested compound literal counts against its enclosing object.
+		{"char *p[2] = {[0] = (char[65536]){0}};", 65536 + 8, "t.c:1:"},
+		{"char *p[2] = {[0] = (char[65536]){0}};", 65536 + 8 + 16, ""},
+		{"void f(void) {}\nvoid (*p[4096])(void) = {[0 ... 4095] = f};", 32 << 10, "t.c:2:"},
 		// An alignment past 2^32 cannot wrap the offset back to 0.
 		{"char y;\n_Alignas(8589934592) char x;", math.MaxInt, "t.c"},
 	} {
