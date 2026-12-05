@@ -2,6 +2,7 @@ package wasmgen_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,19 +55,27 @@ func TestRelocationWalkIsLinear(t *testing.T) {
 }
 
 // TestComplitInitializerRefused: the refusal of a compound literal's
-// initialiser reaches the caller, rather than an object holding zeros.
+// initialiser reaches the caller, rather than an object holding zeros, and
+// so does an address in a vector leaf, which clang refuses as not a
+// compile-time constant and which was written as 0.
 func TestComplitInitializerRefused(t *testing.T) {
 	f, err := cparse.New("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ast, err := f.Translate("t.c", []byte("int g;\nint *p = (int[1]){g};"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = wasmgen.Compile(ast, "t.c")
-	var u *wasmgen.Unsupported
-	if !errors.As(err, &u) || u.What != "non-constant initializer" {
-		t.Errorf("got %v, want the non-constant initializer refused", err)
+	for _, src := range []string{
+		"int g;\nint *p = (int[1]){g};",
+		"typedef int v4 __attribute__((vector_size(16))); int x;\nv4 a[1] = {(v4){(int)&x, 1}};",
+		"typedef long v2 __attribute__((vector_size(2 * sizeof(long)))); int x;\nstruct { v2 v; } s = {(v2){1, (long)&x}};",
+	} {
+		ast, err := f.Translate("t.c", []byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = wasmgen.Compile(ast, "t.c")
+		var u *wasmgen.Unsupported
+		if !errors.As(err, &u) || u.What != "non-constant initializer" || !strings.HasPrefix(u.Pos, "t.c:2:") {
+			t.Errorf("%q: got %v, want the non-constant initializer refused at t.c:2", src, err)
+		}
 	}
 }
