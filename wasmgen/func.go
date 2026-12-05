@@ -296,6 +296,10 @@ func (m *module) function(fd *cc.FunctionDefinition) error {
 	if len(body.code) > m.lim.MaxFunctionBytes {
 		return unsupported(d, "function larger than the limit")
 	}
+	if err := m.room(d, int64(len(body.code))); err != nil {
+		return err
+	}
+	m.used += int64(len(body.code))
 	for _, c := range calls {
 		c.fn = f.pos
 		m.calls = append(m.calls, c)

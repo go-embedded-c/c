@@ -40,6 +40,13 @@ jobs:
         if: matrix.os != 'windows-latest'
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go build ./...
+      # 32-bit int: a constant past 1<<31 compiles on 64-bit only. vet type-checks
+      # the tests as well as the packages.
+      - name: vet (linux/386, linux/arm)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          GOARCH=386 go vet -unreachable=false ./...
+          GOARCH=arm go vet -unreachable=false ./...
       # The source internal/cc is generated from, so that TestInternalCCIsGenerated
       # runs (not on Windows, where the checkout's line endings differ).
       - if: matrix.os != 'windows-latest'
