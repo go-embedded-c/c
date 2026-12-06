@@ -90,6 +90,10 @@ func TestAddressUnderOperatorRefused(t *testing.T) {
 		"int pad;\nint f(int x) { switch (x) { case sizeof(char[(long)&(int){7}]): return 1; } return 0; }",
 		"int pad;\nint f(void) { return sizeof(char[(long)&(int){7} + 0]); }",
 		"int pad;\nint f(void) { char b[(long)&(int){7}]; return sizeof b; }",
+		// a bound that takes sizeof of its own structure, which clang refuses
+		// as incomplete: judging the type meets the type again
+		"struct S { char a[1 + 0*sizeof(struct S)]; };\nint f(struct S *p) { return sizeof(*p); }",
+		"union U { char a[1 + 0*sizeof(union U)]; int i; };\nint f(union U *p) { return sizeof(*p); }",
 	} {
 		ast, err := f.Translate("t.c", []byte(src))
 		if err != nil {
