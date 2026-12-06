@@ -98,6 +98,11 @@ func hasVLA(t cc.Type) bool {
 	case *cc.UnionType:
 		n, field = x.NumFields(), x.FieldByIndex
 	case *cc.ArrayType:
+		// a bound cc/v4 folded from the value an address designates is an
+		// address: the array is variable length, as for clang
+		if e := x.SizeExpression(); e != nil && x.Len() >= 0 && !addressFree(e) {
+			return true
+		}
 		return x.IsVLA() || hasVLA(x.Elem())
 	default:
 		return false

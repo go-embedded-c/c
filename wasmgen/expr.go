@@ -87,8 +87,11 @@ func addressFree(n cc.ExpressionNode) bool {
 			kids[0] = x.CastExpression
 		case *cc.UnaryExpression:
 			switch x.Case {
-			case cc.UnaryExpressionSizeofExpr, cc.UnaryExpressionSizeofType,
-				cc.UnaryExpressionAlignofExpr, cc.UnaryExpressionAlignofType:
+			case cc.UnaryExpressionSizeofExpr, cc.UnaryExpressionSizeofType:
+				// the size of an array whose bound is an address is that
+				// address, which cc/v4 folded as a value
+				return !hasVLA(sizeofOperand(x))
+			case cc.UnaryExpressionAlignofExpr, cc.UnaryExpressionAlignofType:
 				return true
 			}
 			kids[0] = x.CastExpression
@@ -203,6 +206,14 @@ func addressFree(n cc.ExpressionNode) bool {
 		n = kids[0] // nil past an identifier, a constant or a call
 	}
 	return true
+}
+
+// sizeofOperand is the type whose size the sizeof u measures.
+func sizeofOperand(u *cc.UnaryExpression) cc.Type {
+	if u.Case == cc.UnaryExpressionSizeofType {
+		return u.TypeName.Type()
+	}
+	return undecayed(u.UnaryExpression.Type())
 }
 
 // initAddressFree reports whether every initializer of l, nested lists
@@ -417,13 +428,7 @@ func (g *fgen) rvalue(e cc.ExpressionNode) (scalar, error) {
 	if u, ok := e.(*cc.UnaryExpression); ok && (u.Case == cc.UnaryExpressionSizeofExpr || u.Case == cc.UnaryExpressionSizeofType) {
 		// sizeof of a variable-length type is computed at run time (C11
 		// 6.5.3.4p2); cc/v4 folds it to a constant (20040423-1.c).
-		var t cc.Type
-		if u.Case == cc.UnaryExpressionSizeofType {
-			t = u.TypeName.Type()
-		} else {
-			t = undecayed(u.UnaryExpression.Type())
-		}
-		if hasVLA(t) {
+		if hasVLA(sizeofOperand(u)) {
 			return s, unsupported(u, "sizeof of a variable-length type")
 		}
 	}

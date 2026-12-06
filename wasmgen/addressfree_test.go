@@ -80,6 +80,15 @@ func TestAddressUnderOperatorRefused(t *testing.T) {
 		// an address nested in a compound literal under an operator
 		"int pad;\nlong l = (long)(int){(long)&(int){7}} + 0;",
 		"int pad;\nlong l = (long)&((char *)(long)(int){(long)&(int){7}})[0];",
+		// an array whose bound is an address is variable length: its size is
+		// that address, never the value it designates
+		"int pad;\nlong l = sizeof(char[(long)&(int){7} + 0]);",
+		"int pad;\nlong l = sizeof(char[(long)&(int){7}]) + 0;",
+		"int pad;\nlong l = sizeof(*(char (*)[(long)&(int){7} + 0])0);",
+		"int pad;\nlong l = (long)&((char *)0)[sizeof(char[(long)&(int){7} + 0])];",
+		"int pad;\nint f(int x) { switch (x) { case sizeof(char[(long)&(int){7}]): return 1; } return 0; }",
+		"int pad;\nint f(void) { return sizeof(char[(long)&(int){7} + 0]); }",
+		"int pad;\nint f(void) { char b[(long)&(int){7}]; return sizeof b; }",
 	} {
 		ast, err := f.Translate("t.c", []byte(src))
 		if err != nil {
