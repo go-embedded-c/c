@@ -20,8 +20,14 @@ import (
 //
 // The chain is walked once, without recursion: a recursion per pointer link
 // that walked the rest again was exponential in the number of links.
+//
+// The distrust goes on under an operator: (long)&(int){7} + 0, a comparison
+// of addresses or a conditional choosing one are folded from the literal's
+// value too, so an integer expression is taken only when no operand under it
+// is an address (addressFree).
 func intValue(e cc.ExpressionNode) (int64, bool) {
 	var val cc.ExpressionNode // the outermost link that is not a pointer
+	var end cc.ExpressionNode // the end of the chain when it is not a pointer
 	for n := e; ; {
 		// cc/v4 types a cast's operand after decay: an array or a function
 		// arrives here as a pointer, and is refused below like one
@@ -34,17 +40,102 @@ func intValue(e cc.ExpressionNode) (int64, bool) {
 			if ptr && (val == nil || !nullBased(n)) {
 				return 0, false
 			}
+			if !ptr {
+				end = n
+			}
 			break
 		}
 		n = x.CastExpression
 	}
+	var r int64
 	switch v := val.Value().(type) {
 	case cc.Int64Value:
-		return int64(v), true
+		r = int64(v)
 	case cc.UInt64Value:
-		return int64(v), true
+		r = int64(v)
+	default:
+		return 0, false
 	}
-	return 0, false
+	// the value is read first: rvalue asks every node, and only the nodes
+	// cc/v4 folded pay for the walk
+	if !addressFree(end) {
+		return 0, false
+	}
+	return r, true
+}
+
+// addressFree reports whether the integer expression n has no address under
+// it that cc/v4 would have folded as a value. A pointer operand must be null
+// based (nullBased); an operand of array or function type is an address. The
+// operand of sizeof and _Alignof is not evaluated, its address does not
+// matter. Each node is visited once: nullBased and intValue, called on a
+// pointer operand, walk only that operand's subtree.
+func addressFree(n cc.ExpressionNode) bool {
+	for n != nil {
+		n = strip(n)
+		if t := n.Type(); t != nil {
+			switch t.Kind() {
+			case cc.Ptr:
+				return nullBased(n)
+			case cc.Array, cc.Function:
+				return false
+			}
+		}
+		var kids [3]cc.ExpressionNode
+		switch x := n.(type) {
+		case *cc.CastExpression:
+			kids[0] = x.CastExpression
+		case *cc.UnaryExpression:
+			switch x.Case {
+			case cc.UnaryExpressionSizeofExpr, cc.UnaryExpressionSizeofType,
+				cc.UnaryExpressionAlignofExpr, cc.UnaryExpressionAlignofType:
+				return true
+			}
+			kids[0] = x.CastExpression
+			if kids[0] == nil {
+				kids[0] = x.UnaryExpression
+			}
+		case *cc.MultiplicativeExpression:
+			kids[0], kids[1] = x.MultiplicativeExpression, x.CastExpression
+		case *cc.AdditiveExpression:
+			kids[0], kids[1] = x.AdditiveExpression, x.MultiplicativeExpression
+		case *cc.ShiftExpression:
+			kids[0], kids[1] = x.ShiftExpression, x.AdditiveExpression
+		case *cc.RelationalExpression:
+			kids[0], kids[1] = x.RelationalExpression, x.ShiftExpression
+		case *cc.EqualityExpression:
+			kids[0], kids[1] = x.EqualityExpression, x.RelationalExpression
+		case *cc.AndExpression:
+			kids[0], kids[1] = x.AndExpression, x.EqualityExpression
+		case *cc.ExclusiveOrExpression:
+			kids[0], kids[1] = x.ExclusiveOrExpression, x.AndExpression
+		case *cc.InclusiveOrExpression:
+			kids[0], kids[1] = x.InclusiveOrExpression, x.ExclusiveOrExpression
+		case *cc.LogicalAndExpression:
+			kids[0], kids[1] = x.LogicalAndExpression, x.InclusiveOrExpression
+		case *cc.LogicalOrExpression:
+			kids[0], kids[1] = x.LogicalOrExpression, x.LogicalAndExpression
+		case *cc.ConditionalExpression:
+			kids[0], kids[1], kids[2] = x.ConditionalExpression, x.LogicalOrExpression, x.ExpressionList
+		case *cc.ConstantExpression:
+			kids[0] = x.ConditionalExpression
+		case *cc.ExpressionList:
+			kids[1] = x.AssignmentExpression
+			if x.ExpressionList != nil {
+				kids[0] = x.ExpressionList
+			}
+		}
+		// kids[0] is the operand a chain of the same operator nests in; it is
+		// followed in the loop, the others by recursion, so a long chain
+		// costs no stack
+		for _, k := range kids[1:] {
+			if k != nil && !addressFree(k) {
+				return false
+			}
+		}
+		n = kids[0] // nil past an identifier, a constant or a call
+	}
+	return true
 }
 
 // nullBased reports whether the pointer p is an address computed from an
