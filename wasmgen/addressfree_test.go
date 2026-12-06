@@ -2,6 +2,7 @@ package wasmgen_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +133,46 @@ func TestAddressFreeIsLinear(t *testing.T) {
 			}
 		case <-time.After(30 * time.Second):
 			t.Fatal("2000 operators took more than 30 s: the walk is not linear")
+		}
+	}
+}
+
+// TestHasVLAIsLinear: each type in a chain of 60 is judged once. An array
+// bound holding sizeof of the previous typedef twice, or a union holding two
+// members of the previous union, doubles an unmemoised walk at each step:
+// 2^60 visits never finish.
+func TestHasVLAIsLinear(t *testing.T) {
+	f, err := cparse.New("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const depth = 60
+	var typedefs, unions strings.Builder
+	typedefs.WriteString("typedef char T0[1];\n")
+	unions.WriteString("union U0 { char c; };\n")
+	for k := 1; k <= depth; k++ {
+		fmt.Fprintf(&typedefs, "typedef char T%d[1 + 0*sizeof(T%d) + 0*sizeof(T%d)];\n", k, k-1, k-1)
+		fmt.Fprintf(&unions, "union U%d { union U%d m0, m1; };\n", k, k-1)
+	}
+	fmt.Fprintf(&typedefs, "long l = sizeof(T%d);\n", depth)
+	fmt.Fprintf(&unions, "long l = sizeof(union U%d);\n", depth)
+	for _, src := range []string{typedefs.String(), unions.String()} {
+		ast, err := f.Translate("t.c", []byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := wasmgen.Compile(ast, "t.c")
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("a chain of %d types took more than 30 s: hasVLA is not memoised", depth)
 		}
 	}
 }

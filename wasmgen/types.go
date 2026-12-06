@@ -89,7 +89,21 @@ func undecayed(t cc.Type) cc.Type {
 // hasVLA reports whether the structure or union t has a variable-length
 // array member, a GNU extension clang refuses ("will never be supported");
 // its layout is not static, so the generator refuses it too.
+// Each type is judged once (vlaMemo).
 func hasVLA(t cc.Type) bool {
+	switch x := t.(type) {
+	case *cc.ArrayType:
+		return memoVLA(vlaMemo.arrays, x, func() bool { return judgeVLA(x) })
+	case *cc.StructType:
+		return memoVLA(vlaMemo.structs, x, func() bool { return judgeVLA(x) })
+	case *cc.UnionType:
+		return memoVLA(vlaMemo.unions, x, func() bool { return judgeVLA(x) })
+	}
+	return false
+}
+
+// judgeVLA is hasVLA without the memo.
+func judgeVLA(t cc.Type) bool {
 	var n int
 	var field func(int) *cc.Field
 	switch x := t.(type) {
