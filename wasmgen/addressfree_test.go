@@ -69,6 +69,8 @@ func TestAddressUnderOperatorRefused(t *testing.T) {
 		"int pad;\nlong l = 1 ? (long)&(int){7} : 0;",
 		"int pad;\nlong l = (long)&((char *)0)[(long)&(int){7} + 0];",
 		"int pad;\nlong l = _Generic(0, int: (long)&(int){7} + 0);",
+		// a refusal inside the chosen association is the selection's own
+		"int pad;\nint f(void) { return _Generic(0, int: __builtin_clrsb(1.5)); }",
 		"int pad;\nlong l = 0 ? 5 : (long)&(int){7};",
 		"int pad;\nlong l = 1 && (long)&(int){7};",
 		// cc/v4 folds __builtin_choose_expr from its arguments
