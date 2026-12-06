@@ -112,11 +112,27 @@ func addressFree(n cc.ExpressionNode) bool {
 		case *cc.InclusiveOrExpression:
 			kids[0], kids[1] = x.InclusiveOrExpression, x.ExclusiveOrExpression
 		case *cc.LogicalAndExpression:
+			// 0 && e does not evaluate e: its address does not matter
 			kids[0], kids[1] = x.LogicalAndExpression, x.InclusiveOrExpression
+			if t, ok := truth(x.LogicalAndExpression); ok && !t {
+				kids[1] = nil
+			}
 		case *cc.LogicalOrExpression:
 			kids[0], kids[1] = x.LogicalOrExpression, x.LogicalAndExpression
+			if t, ok := truth(x.LogicalOrExpression); ok && t {
+				kids[1] = nil
+			}
 		case *cc.ConditionalExpression:
+			// a constant condition evaluates one arm only; the condition is
+			// walked too, so a value folded from an address cannot choose
 			kids[0], kids[1], kids[2] = x.ConditionalExpression, x.LogicalOrExpression, x.ExpressionList
+			if t, ok := truth(x.LogicalOrExpression); ok {
+				if t {
+					kids[0], kids[2] = x.ExpressionList, nil
+				} else {
+					kids[2] = nil
+				}
+			}
 		case *cc.ConstantExpression:
 			kids[0] = x.ConditionalExpression
 		case *cc.ExpressionList:
@@ -124,6 +140,57 @@ func addressFree(n cc.ExpressionNode) bool {
 			if x.ExpressionList != nil {
 				kids[0] = x.ExpressionList
 			}
+		case *cc.PrimaryExpression:
+			switch x.Case {
+			case cc.PrimaryExpressionIdent, cc.PrimaryExpressionInt, cc.PrimaryExpressionFloat,
+				cc.PrimaryExpressionChar, cc.PrimaryExpressionLChar:
+				// a leaf: kids[0] stays nil
+			case cc.PrimaryExpressionExpr:
+				kids[0] = x.ExpressionList
+			case cc.PrimaryExpressionGeneric:
+				a := x.GenericSelection.Associated()
+				if a == nil {
+					return false
+				}
+				kids[0] = a.AssignmentExpression
+			default:
+				return false
+			}
+		case *cc.PostfixExpression:
+			switch x.Case {
+			case cc.PostfixExpressionIndex:
+				kids[0], kids[1] = x.PostfixExpression, x.ExpressionList
+				// an element of a string literal is a value, not an address:
+				// only the index is walked
+				if p, ok := strip(x.PostfixExpression).(*cc.PrimaryExpression); ok &&
+					(p.Case == cc.PrimaryExpressionString || p.Case == cc.PrimaryExpressionLString) {
+					kids[0], kids[1] = x.ExpressionList, nil
+				}
+			case cc.PostfixExpressionComplit:
+				// a compound literal is the value of its initializers
+				if !initAddressFree(x.InitializerList) {
+					return false
+				}
+			case cc.PostfixExpressionSelect, cc.PostfixExpressionPSelect,
+				cc.PostfixExpressionInc, cc.PostfixExpressionDec:
+				kids[0] = x.PostfixExpression
+			case cc.PostfixExpressionCall:
+				// the operands of these are not evaluated, like sizeof's.
+				// cc/v4 folds no other call: __builtin_choose_expr is its
+				// chosen operand once stripped, and any other call is
+				// evaluated at run time
+				switch name, _ := callOf(x); name {
+				case "__ccgo__types_compatible_p", "__builtin_constant_p":
+					return true
+				}
+				return false
+			default:
+				return false
+			}
+		default:
+			// a node this walk does not know may hide an address: refuse it,
+			// the expression is then computed at run time
+			return false
 		}
 		// kids[0] is the operand a chain of the same operator nests in; it is
 		// followed in the loop, the others by recursion, so a long chain
@@ -136,6 +203,37 @@ func addressFree(n cc.ExpressionNode) bool {
 		n = kids[0] // nil past an identifier, a constant or a call
 	}
 	return true
+}
+
+// initAddressFree reports whether every initializer of l, nested lists
+// included, is addressFree.
+func initAddressFree(l *cc.InitializerList) bool {
+	for ; l != nil; l = l.InitializerList {
+		i := l.Initializer
+		switch {
+		case i == nil:
+			return false
+		case i.Case == cc.InitializerExpr:
+			if !addressFree(i.AssignmentExpression) {
+				return false
+			}
+		case !initAddressFree(i.InitializerList):
+			return false
+		}
+	}
+	return true
+}
+
+// truth reports the truth of the integer cc/v4 folded n to, and whether it
+// folded n at all.
+func truth(n cc.ExpressionNode) (t, ok bool) {
+	switch v := n.Value().(type) {
+	case cc.Int64Value:
+		return v != 0, true
+	case cc.UInt64Value:
+		return v != 0, true
+	}
+	return false, false
 }
 
 // nullBased reports whether the pointer p is an address computed from an
@@ -338,6 +436,19 @@ func (g *fgen) rvalue(e cc.ExpressionNode) (scalar, error) {
 		switch x.Case {
 		case cc.PrimaryExpressionExpr:
 			from, err := g.rvalue(x.ExpressionList)
+			if err != nil {
+				return s, err
+			}
+			g.convert(from, s)
+			return s, nil
+		case cc.PrimaryExpressionGeneric:
+			// the generic selection is its chosen association's expression
+			// (C11 6.5.1.1p3), the others are not evaluated
+			a := x.GenericSelection.Associated()
+			if a == nil {
+				return s, unsupported(x, "generic selection with no association")
+			}
+			from, err := g.rvalue(a.AssignmentExpression)
 			if err != nil {
 				return s, err
 			}

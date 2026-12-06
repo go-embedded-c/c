@@ -619,8 +619,11 @@ func (g *fgen) switchStatement(s *cc.SelectionStatement) error {
 		hi := lo
 		if l.Case == cc.LabeledStatementRange {
 			// The front end refuses a bound that is not constant ("cannot
-			// evaluate constant expression"), so there is nothing to refuse.
-			v, _ = intValue(l.ConstantExpression2)
+			// evaluate constant expression"); intValue still refuses one it
+			// folded from an address, as clang does.
+			if v, ok = intValue(l.ConstantExpression2); !ok {
+				return unsupported(l, "non-constant case")
+			}
 			hi = convertConst(v, st)
 		}
 		if above(lo, hi, st) {
