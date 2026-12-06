@@ -13,22 +13,99 @@ import (
 // eval caches one value per node for two meanings, and &"X"[0] reports 88,
 // the value of "X"[0] (value.go, PostfixExpression.eval). A pointer
 // constant is taken only from an integer expression cast to the pointer
-// type, as in (char *)0.
+// type, as in (char *)0. The same distrust holds for an integer cast, at any
+// depth of a chain of casts, of an array, a function or such a pointer:
+// (int)&(int){7} and (long)(unsigned)&(int){7} report 7, the value of the
+// literal, where they are its address.
+//
+// The chain is walked once, without recursion: a recursion per pointer link
+// that walked the rest again was exponential in the number of links.
 func intValue(e cc.ExpressionNode) (int64, bool) {
-	if e.Type() != nil && e.Type().Kind() == cc.Ptr {
-		x, ok := strip(e).(*cc.CastExpression)
-		if !ok || x.Case != cc.CastExpressionCast {
-			return 0, false
+	var val cc.ExpressionNode // the outermost link that is not a pointer
+	for n := e; ; {
+		// cc/v4 types a cast's operand after decay: an array or a function
+		// arrives here as a pointer, and is refused below like one
+		ptr := n.Type() != nil && n.Type().Kind() == cc.Ptr
+		if !ptr && val == nil {
+			val = n
 		}
-		return intValue(x.CastExpression)
+		x, ok := strip(n).(*cc.CastExpression)
+		if !ok || x.Case != cc.CastExpressionCast {
+			if ptr && (val == nil || !nullBased(n)) {
+				return 0, false
+			}
+			break
+		}
+		n = x.CastExpression
 	}
-	switch v := e.Value().(type) {
+	switch v := val.Value().(type) {
 	case cc.Int64Value:
 		return int64(v), true
 	case cc.UInt64Value:
 		return int64(v), true
 	}
 	return 0, false
+}
+
+// nullBased reports whether the pointer p is an address computed from an
+// integer cast to a pointer, as in the offsetof idiom &((struct s *)0)->f,
+// whose integer cast cc/v4 folds to the member's offset, as clang does. Any
+// other base is an object whose address only the linker knows. The walk
+// follows one operand per step, so it is linear in the depth of p.
+func nullBased(p cc.ExpressionNode) bool {
+	lvalue := false // p designates an object, not a pointer to one
+	for {
+		switch x := strip(p).(type) {
+		case *cc.CastExpression:
+			if lvalue || x.Case != cc.CastExpressionCast || x.Type() == nil || x.Type().Kind() != cc.Ptr {
+				return false
+			}
+			t := x.CastExpression.Type()
+			if t != nil && cc.IsIntegerType(t) {
+				// the integer must be a constant itself: (long)&(int){7}
+				// is an address cc/v4 values as 7. intValue goes on down
+				// the operand, so the walk still visits each node once.
+				_, ok := intValue(x.CastExpression)
+				return ok
+			}
+			p = x.CastExpression
+		case *cc.UnaryExpression:
+			switch {
+			case !lvalue && x.Case == cc.UnaryExpressionAddrof:
+				p, lvalue = x.CastExpression, true
+			case lvalue && x.Case == cc.UnaryExpressionDeref:
+				p, lvalue = x.CastExpression, false
+			default:
+				return false
+			}
+		case *cc.PostfixExpression:
+			if !lvalue {
+				return false
+			}
+			switch x.Case {
+			case cc.PostfixExpressionSelect:
+				p = x.PostfixExpression
+			case cc.PostfixExpressionPSelect:
+				p, lvalue = x.PostfixExpression, false
+			case cc.PostfixExpressionIndex:
+				// p[i] goes on to the pointer p; a[i] on an array and i[p]
+				// go on to an array object or an integer, which the next
+				// step refuses, as cc/v4 folds neither (value.go,
+				// PostfixExpression.eval). The index must be a constant
+				// itself: ((char *)0)[(long)&(int){7}] is an address cc/v4
+				// values as 7. The index is another subtree than p, so
+				// the nodes are still visited once each.
+				if _, ok := intValue(x.ExpressionList); !ok {
+					return false
+				}
+				p, lvalue = x.PostfixExpression, false
+			default:
+				return false
+			}
+		default:
+			return false
+		}
+	}
 }
 
 // convertConst returns v converted to s, normalised as values of s are kept
